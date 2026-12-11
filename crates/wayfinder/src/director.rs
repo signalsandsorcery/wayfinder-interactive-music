@@ -576,4 +576,125 @@ mod tests {
         dir.advance_to(500_000, &mut actions);
         assert_eq!(dir.snapshot().current_theme, ThemeId(2));
     }
+
+    #[test]
+    fn seeded_60_min_autonomous_soak_and_rapid_trigger_determinism() {
+        // Build a 3-theme (A, B, C) cyclic graph with autonomous progression
+        let map = Arc::new(
+            TempoMap::new(
+                48_000,
+                &[TempoChange::new(0, 120_000)],
+                &[MeterChange::new(0, 4, 4)],
+            )
+            .unwrap(),
+        );
+        let four_bars = 16 * PPQ;
+        let make_cyclic_graph = || {
+            let mut themes = Vec::new();
+            for id in [1u32, 2, 3] {
+                let next_a = if id == 3 { 1 } else { id + 1 };
+                let next_b = if id == 1 { 3 } else { id - 1 };
+                themes.push(ThemeSpec {
+                    id: ThemeId(id),
+                    tempo_map: map.clone(),
+                    length_ticks: four_bars,
+                    exit_cues: vec![],
+                    post_exit_tail_frames: 12_000,
+                    default_sync: SyncRule::Grid(Grid::Bar),
+                    autonomous: Some(AutonomousPolicy {
+                        min_loops: 1,
+                        max_loops: 3,
+                        next: vec![
+                            AutonomousEdge {
+                                to: ThemeId(next_a),
+                                weight: 2,
+                            },
+                            AutonomousEdge {
+                                to: ThemeId(next_b),
+                                weight: 1,
+                            },
+                        ],
+                    }),
+                });
+            }
+            let mut edges = Vec::new();
+            for from in [1u32, 2, 3] {
+                for to in [1u32, 2, 3] {
+                    if from != to {
+                        edges.push(TransitionEdge {
+                            from: ThemeId(from),
+                            to: ThemeId(to),
+                            sync: Some(SyncRule::Grid(Grid::Bar)),
+                            kind: TransitionKind::Crossfade {
+                                crossfade_frames: 24_000,
+                            },
+                        });
+                    }
+                }
+            }
+            TransitionGraph::new(ThemeId(1), themes, vec![], edges, vec![]).unwrap()
+        };
+
+        // 1. 60-minute autonomous soak (172,800,000 frames @ 48 kHz) across two step horizons
+        let soak_frames = 60 * 60 * 48_000u64;
+        let run_soak = |step: u64| -> (Vec<DirectorAction>, ThemeId) {
+            let mut dir = Director::new(make_cyclic_graph(), 0x5EED_CAFE);
+            let mut all = Vec::new();
+            let mut scratch = Vec::new();
+            let mut h = 0u64;
+            while h < soak_frames {
+                h = (h + step).min(soak_frames);
+                scratch.clear();
+                dir.advance_to(h, &mut scratch);
+                all.append(&mut scratch);
+            }
+            (all, dir.snapshot().current_theme)
+        };
+
+        let (actions_a, end_a) = run_soak(48_000); // 1-second hops
+        let (actions_b, end_b) = run_soak(192_000); // 4-second hops
+        assert_eq!(end_a, end_b);
+        assert_eq!(actions_a, actions_b);
+        assert!(actions_a.len() > 100);
+
+        // Verify all 3 themes were visited during the 60-minute autonomous soak
+        let visited_1 = actions_a.iter().any(|a| {
+            matches!(
+                a,
+                DirectorAction::StartSegment {
+                    segment: SegmentRef::Theme(ThemeId(1)),
+                    ..
+                }
+            )
+        });
+        let visited_2 = actions_a.iter().any(|a| {
+            matches!(
+                a,
+                DirectorAction::StartSegment {
+                    segment: SegmentRef::Theme(ThemeId(2)),
+                    ..
+                }
+            )
+        });
+        let visited_3 = actions_a.iter().any(|a| {
+            matches!(
+                a,
+                DirectorAction::StartSegment {
+                    segment: SegmentRef::Theme(ThemeId(3)),
+                    ..
+                }
+            )
+        });
+        assert!(visited_1 && visited_2 && visited_3);
+
+        // 2. Rapid-fire interactive trigger override before sync boundary
+        let mut dir = Director::new(make_cyclic_graph(), 1);
+        let mut actions = Vec::new();
+        dir.advance_to(1_000, &mut actions);
+        dir.request_transition(ThemeId(2), 10_000).unwrap();
+        dir.request_transition(ThemeId(3), 20_000).unwrap();
+        actions.clear();
+        dir.advance_to(100_000, &mut actions);
+        assert_eq!(dir.snapshot().current_theme, ThemeId(3));
+    }
 }
