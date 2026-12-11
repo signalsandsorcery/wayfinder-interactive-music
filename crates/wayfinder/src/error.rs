@@ -1,0 +1,54 @@
+use std::fmt;
+
+/// Errors returned while building or validating a [`crate::TransitionGraph`] or driving a [`crate::Director`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WayfinderError {
+    /// No themes were provided in the graph.
+    EmptyGraph,
+    /// A theme ID appeared more than once.
+    DuplicateTheme(crate::ThemeId),
+    /// A bridge ID appeared more than once.
+    DuplicateBridge(crate::BridgeId),
+    /// A transition or autonomous edge references an unknown theme.
+    UnknownTheme(crate::ThemeId),
+    /// A transition edge references an unknown bridge.
+    UnknownBridge(crate::BridgeId),
+    /// A theme has zero or negative musical length.
+    InvalidThemeLength(crate::ThemeId),
+    /// A bridge has zero or negative musical length, or its pickup exceeds its length.
+    InvalidBridgeLength(crate::BridgeId),
+    /// A macro ID is invalid or out of bounds.
+    InvalidMacroValue {
+        /// The macro identifier.
+        id: crate::MacroId,
+    },
+    /// An autonomous edge has zero total weight across outgoing edges.
+    ZeroAutonomousWeight(crate::ThemeId),
+}
+
+impl fmt::Display for WayfinderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WayfinderError::EmptyGraph => write!(f, "transition graph has no themes"),
+            WayfinderError::DuplicateTheme(id) => write!(f, "duplicate theme id {}", id.0),
+            WayfinderError::DuplicateBridge(id) => write!(f, "duplicate bridge id {}", id.0),
+            WayfinderError::UnknownTheme(id) => write!(f, "unknown theme id {}", id.0),
+            WayfinderError::UnknownBridge(id) => write!(f, "unknown bridge id {}", id.0),
+            WayfinderError::InvalidThemeLength(id) => {
+                write!(f, "theme {} must have positive tick length", id.0)
+            }
+            WayfinderError::InvalidBridgeLength(id) => {
+                write!(f, "bridge {} has invalid length or pickup", id.0)
+            }
+            WayfinderError::InvalidMacroValue { id } => {
+                write!(f, "macro {} value must be finite in 0.0..=1.0", id.0)
+            }
+            WayfinderError::ZeroAutonomousWeight(id) => {
+                write!(f, "theme {} has autonomous edges with zero total weight", id.0)
+            }
+        }
+    }
+}
+
+impl std::error::Error for WayfinderError {}
