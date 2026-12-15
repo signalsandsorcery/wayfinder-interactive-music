@@ -1,5 +1,9 @@
 # Wayfinder
 
+<p align="center">
+  <img src="docs/images/wayfinder.png" alt="A celestial compass connects branching musical paths" width="540">
+</p>
+
 **The interactive music director: nonlinear theme graphs, $N \times N$ transition matrices, pre-entry pickups, post-exit decay tails, and autonomous progression.**
 
 Wayfinder is part of **Signals & Sorcery**, an ecosystem of MIT-licensed Rust audio components for building high-performance audio applications, interactive players, and DAWs.
