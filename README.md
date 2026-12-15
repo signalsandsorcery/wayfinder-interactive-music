@@ -16,6 +16,10 @@ Wayfinder is part of **Signals & Sorcery**, an ecosystem of MIT-licensed Rust au
 - **Prefetch Hints:** `Director::prefetch_hints()` gives [Scriptorium](https://github.com/signalsandsorcery/scriptorium-audio-media) which transition bridges and destination themes are 1 hop away so their hot heads stay pinned in RAM.
 - **Continuous Macros (RTPCs):** Map normalized `0.0..=1.0` parameters to sample-accurate `DirectorAction::SetMacroParam` ramps.
 
+## Lab and Minstrel roadmap
+
+The first export phase uses a directed graph of scenes within one song, with Silence as an entrance and exit endpoint and rendered audio on authored transitions. The second phase adds song-to-song routes and direct scene links across songs, addressed by stable identities. Lab owns authoring and export completeness. Minstrel resolves file destinations and supplies them to the playback director. [Interactive format](https://github.com/signalsandsorcery/sas-interactive-contract)
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
