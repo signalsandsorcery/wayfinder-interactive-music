@@ -22,7 +22,7 @@ Wayfinder is part of **Signals & Sorcery**, an ecosystem of MIT-licensed Rust au
 
 ## Lab and Minstrel roadmap
 
-The first export phase uses a directed graph of scenes within one song, with Silence as an entrance and exit endpoint and rendered audio on authored transitions. The second phase adds song-to-song routes and direct scene links across songs, addressed by stable identities. Lab owns authoring and export completeness. Minstrel resolves file destinations and supplies them to the playback director. [Interactive format](https://github.com/signalsandsorcery/sas-interactive-contract)
+The first export phase uses a directed graph of scenes within one song, with Silence as an entrance and exit endpoint and rendered audio on authored transitions. The second phase adds song-to-song routes and direct scene links across songs, addressed by stable identities. Lab owns authoring and export completeness. Minstrel resolves file destinations and supplies them to the playback director. [Interactive format](https://github.com/signalsandsorcery/runepact-contract)
 
 ## Licence
 
