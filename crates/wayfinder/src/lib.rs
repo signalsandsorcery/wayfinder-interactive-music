@@ -7,6 +7,9 @@
 //!   `Grid::Bars`, custom cues, or immediate), pre-entry pickups, and post-exit decay tails.
 //! - **Interactive & autonomous:** Handles explicit user/game triggers (`request_transition`) *and* autonomous
 //!   weighted progression rules for passive listening (such as screen-off pocket playback).
+//! - **Stay:** `stay` takes back a pending transition before its own audio begins and holds the theme for one
+//!   more pass; `cancel_pending` and `withdraw_stay` are its two halves.
+//! - **Answered requests:** `request` is `request_transition` with an answer: what was queued, or why not.
 //! - **Continuous macros (RTPCs):** Maps named macro parameters (`0.0..=1.0`) to target stem/bus gains or filters.
 //! - **Zero unsafe code** and **deterministic**: depends only on `orrery-time`.
 #![forbid(unsafe_code)]
@@ -17,7 +20,10 @@ mod director;
 mod error;
 mod graph;
 
-pub use director::{Director, DirectorAction, DirectorSnapshot};
+pub use director::{
+    Director, DirectorAction, DirectorSnapshot, RequestAccepted, RequestRefusal, StayAccepted,
+    StayRefusal,
+};
 pub use error::WayfinderError;
 pub use graph::{
     AutonomousEdge, AutonomousPolicy, BridgeId, BridgeSpec, MacroId, MacroTarget, SegmentRef,
