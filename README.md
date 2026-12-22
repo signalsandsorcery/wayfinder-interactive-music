@@ -15,8 +15,10 @@ Wayfinder is part of [Signals & Sorcery](https://signalsandsorcery.com/), a plat
 ## What it does
 
 - **Themes & Transition Matrix:** Define musical themes ($A, B, C, \dots$) with [Orrery](https://github.com/signalsandsorcery/orrery-musical-time) tempo maps, exit grids (`Grid::Beat`, `Grid::Bar`, `Grid::Bars`, custom cues, or immediate), and an $N \times N$ transition matrix.
-- **Pre-Entry Pickups & Post-Exit Tails:** Start transition risers before the exit bar line and keep source reverb/decay tails alive while the destination theme enters on its downbeat.
+- **Pre-Entry Pickups & Post-Exit Tails:** Start transition risers before the exit bar line and keep source reverb/decay tails alive while the destination theme enters on its downbeat. A bridge's start is given when the horizon reaches its first frame, so a host that advances one block at a time plays the whole pickup, and a request is queued for the first exit its pickup fits before.
 - **Interactive & Autonomous:** Handle live user/game triggers (`Director::request_transition`) or run an `AutonomousPolicy` (weighted Markov progression) for passive screen-off listening.
+- **Stay:** `Director::stay` takes back a pending transition until its own audio begins and holds the theme for one more pass; a transition that has started always completes. `Director::cancel_pending` and `Director::withdraw_stay` are its two halves.
+- **Answered requests:** `Director::request` queues a transition as `request_transition` does and says what became of it: queued, taken back, or refused because the theme is unknown, the pair has no edge, another transition is committed, or a bridge is playing. Known limit: a request made while a bridge plays is refused, not kept for the theme that follows.
 - **Prefetch Hints:** `Director::prefetch_hints()` gives [Scriptorium](https://github.com/signalsandsorcery/scriptorium-audio-media) which transition bridges and destination themes are 1 hop away so their hot heads stay pinned in RAM.
 - **Continuous Macros (RTPCs):** Map normalized `0.0..=1.0` parameters to sample-accurate `DirectorAction::SetMacroParam` ramps.
 

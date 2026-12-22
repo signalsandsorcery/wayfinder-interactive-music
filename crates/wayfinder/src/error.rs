@@ -45,7 +45,11 @@ impl fmt::Display for WayfinderError {
                 write!(f, "macro {} value must be finite in 0.0..=1.0", id.0)
             }
             WayfinderError::ZeroAutonomousWeight(id) => {
-                write!(f, "theme {} has autonomous edges with zero total weight", id.0)
+                write!(
+                    f,
+                    "theme {} has autonomous edges with zero total weight",
+                    id.0
+                )
             }
         }
     }
