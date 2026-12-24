@@ -57,6 +57,11 @@ pub struct DirectorSnapshot {
     pub held_boundary: Option<Frame>,
     /// Stays accepted in this visit to the theme, the held one included.
     pub stays_used: u32,
+    /// A finish is pending: the next exit leads to the end of the song ([`crate::JoinDirector`] only).
+    pub pending_end: bool,
+    /// The output frame at which the song has ended, after its exit and final silence; `None` while it plays
+    /// ([`crate::JoinDirector`] only).
+    pub end_frame: Option<Frame>,
 }
 
 /// What an accepted [`Director::stay`] did.
@@ -268,6 +273,8 @@ impl Director {
                 loop_count,
                 held_boundary: self.held_boundary,
                 stays_used: self.stays_used,
+                pending_end: false,
+                end_frame: None,
             },
             ActiveState::PlayingBridge { bridge, to, .. } => DirectorSnapshot {
                 active: SegmentRef::Bridge(bridge),
@@ -276,6 +283,8 @@ impl Director {
                 loop_count: 0,
                 held_boundary: None,
                 stays_used: 0,
+                pending_end: false,
+                end_frame: None,
             },
         }
     }
