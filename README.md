@@ -10,6 +10,8 @@ Wayfinder is part of [Signals & Sorcery](https://signalsandsorcery.com/), a plat
 
 **Status: Early Rust library prototype.** The workspace contains `TransitionGraph` and `Director`. Player and device integration are handled by [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) and [Aethergate](https://github.com/signalsandsorcery/aethergate-audio-platform).
 
+Releases are on crates.io as [`wayfinder-music`](https://crates.io/crates/wayfinder-music): `cargo add wayfinder-music`. The crate named `wayfinder` there is another project.
+
 [Library source](crates/wayfinder/) · [Component catalog](https://signalsandsorcery.com/components/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine)
 
 ## What it does
