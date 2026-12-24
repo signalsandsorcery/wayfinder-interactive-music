@@ -7,6 +7,13 @@ description = "Interactive music director: nonlinear theme graphs, transition ma
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "../../README.md"
+categories = ["multimedia::audio"]
+keywords = ["audio", "interactive-music", "transitions", "game-audio"]
+
+[lib]
+name = "wayfinder"
+path = "src/lib.rs"
 
 [dependencies]
 orrery-time = "0.4.0"
