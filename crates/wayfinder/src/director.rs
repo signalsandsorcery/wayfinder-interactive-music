@@ -325,8 +325,10 @@ impl Director {
 
     /// Requests an interactive transition to `target` as of `now_frame`.
     ///
-    /// This call says nothing when it does nothing: a request made while a bridge plays, or for the theme that
-    /// is playing, returns `Ok(())`. [`Director::request`] is the same request with an answer.
+    /// A request that the director cannot take now is an error ([`WayfinderError::NotTaken`]) and changes nothing: one
+    /// made while a bridge plays, or for another theme once the pending transition's own audio has been given to the
+    /// host. A request for the theme that is playing is `Ok(())` and leaves a pending transition as it is.
+    /// [`Director::request`] is the same request with a full answer.
     pub fn request_transition(
         &mut self,
         target: ThemeId,
@@ -346,9 +348,15 @@ impl Director {
             if theme == target {
                 return Ok(());
             }
-            if matches!(*pending, Some(p) if p.announced) {
+            if let Some(p) = *pending
+                && p.announced
+            {
                 // Its own audio has been given to the host: it happens as authored.
-                return Ok(());
+                return if p.to == target {
+                    Ok(())
+                } else {
+                    Err(WayfinderError::NotTaken(RequestRefusal::TooLate))
+                };
             }
             let spec = self.graph.theme(theme).expect("validated theme");
             let edge = self.graph.edge(theme, target);
@@ -377,8 +385,10 @@ impl Director {
             if self.held_boundary.take().is_some() {
                 self.stays_used = self.stays_used.saturating_sub(1);
             }
+            Ok(())
+        } else {
+            Err(WayfinderError::NotTaken(RequestRefusal::InTransition))
         }
-        Ok(())
     }
 
     /// Requests an interactive transition to `target` as of `now_frame` (the first frame the caller can still
@@ -441,7 +451,10 @@ impl Director {
             return Err(RequestRefusal::NoJoin);
         }
         self.request_transition(target, now_frame)
-            .map_err(|_| RequestRefusal::UnknownTheme)?;
+            .map_err(|error| match error {
+                WayfinderError::NotTaken(why) => why,
+                _ => RequestRefusal::UnknownTheme,
+            })?;
         // `request_transition` has just queued it; the fallback is never taken.
         let exit_frame = match self.state {
             ActiveState::PlayingTheme {

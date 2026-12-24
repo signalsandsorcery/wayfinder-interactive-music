@@ -3448,7 +3448,10 @@ fn announced_is_committed_for_a_host_that_looks_ahead() {
         d.snapshot(),
         snap(SegmentRef::Theme(ThemeId(1)), 1, Some(2), 0, None, 0)
     );
-    d.request_transition(ThemeId(3), 60_000).unwrap();
+    assert_eq!(
+        d.request_transition(ThemeId(3), 60_000),
+        Err(wayfinder::WayfinderError::NotTaken(RequestRefusal::TooLate))
+    );
     assert_eq!(
         d.snapshot(),
         snap(SegmentRef::Theme(ThemeId(1)), 1, Some(2), 0, None, 0)
