@@ -25,6 +25,23 @@ pub enum WayfinderError {
     },
     /// An autonomous edge has zero total weight across outgoing edges.
     ZeroAutonomousWeight(crate::ThemeId),
+    /// A place of a [`crate::PlaceGraph`] could never play right.
+    InvalidPlace {
+        /// The place.
+        id: crate::ThemeId,
+        /// Why, in words.
+        reason: &'static str,
+    },
+    /// A join of a [`crate::PlaceGraph`] could never play right. [`crate::ThemeId::END`] stands for silence:
+    /// the entrance comes from it and an exit goes to it.
+    InvalidJoin {
+        /// The place it leaves.
+        from: crate::ThemeId,
+        /// The place it enters.
+        to: crate::ThemeId,
+        /// Why, in words.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for WayfinderError {
@@ -50,6 +67,10 @@ impl fmt::Display for WayfinderError {
                     "theme {} has autonomous edges with zero total weight",
                     id.0
                 )
+            }
+            WayfinderError::InvalidPlace { id, reason } => write!(f, "place {}: {reason}", id.0),
+            WayfinderError::InvalidJoin { from, to, reason } => {
+                write!(f, "join {} to {}: {reason}", from.0, to.0)
             }
         }
     }

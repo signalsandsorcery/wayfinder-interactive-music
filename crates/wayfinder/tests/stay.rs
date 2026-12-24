@@ -59,6 +59,8 @@ fn snap(
         loop_count,
         held_boundary,
         stays_used,
+        pending_end: false,
+        end_frame: None,
     }
 }
 

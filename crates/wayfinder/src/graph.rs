@@ -9,6 +9,11 @@ use crate::WayfinderError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ThemeId(pub u32);
 
+impl ThemeId {
+    /// The end of the song as a destination: [`crate::JoinDirector::finish`] requests it. Never a theme or a place.
+    pub const END: ThemeId = ThemeId(u32::MAX);
+}
+
 /// Identifies a generated or composed transition bridge (e.g. `A -> B`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BridgeId(pub u32);
