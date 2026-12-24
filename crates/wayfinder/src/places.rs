@@ -385,6 +385,14 @@ impl JoinDirector {
         pass.anchor + join.leave_frame.saturating_sub(pass.entered)
     }
 
+    /// Whether this pass still has an end of its own at or after `now`: the arrangement's move, or the seam. Without
+    /// one, taking back what is pending would end the pass at a frame that has been heard already.
+    fn goes_on(&self, pass: Pass, now: Frame) -> bool {
+        own_join(&self.graph, self.spec(pass.place), pass.entered).is_some_and(|(_, join)| {
+            pass.anchor + join.leave_frame.saturating_sub(pass.entered) >= now
+        }) || self.seam_end(pass) >= now
+    }
+
     /// The output frame at which this pass ends: a held authored region's end, else the exit of a change pending
     /// for this pass, else the seam. From this frame on, what happens there is committed.
     fn pass_end(&self, pass: Pass) -> Frame {
@@ -719,7 +727,8 @@ impl JoinDirector {
     /// - A request for what is pending changes nothing. A request for the place that is playing takes the
     ///   listener's pending request back and the arrangement's own move returns.
     /// - A pair of places with no join is refused ([`RequestRefusal::NoJoin`]), as is a join whose leave point no
-    ///   pass can reach.
+    ///   pass can reach. A join that has to wait for a seam this pass has gone past is refused
+    ///   ([`RequestRefusal::TooLate`]).
     /// - The join is taken at its leave point in this pass if that is still ahead; otherwise the place meets itself
     ///   at its seam once and the join is taken in the next pass. The answer gives the exit either way.
     /// - A held Stay that has not taken effect is released and given back.
@@ -753,6 +762,9 @@ impl JoinDirector {
         if pass.place == target {
             return match pending {
                 Some(p) if !p.own => {
+                    if !self.goes_on(pass, now_frame) {
+                        return Err(RequestRefusal::TooLate);
+                    }
                     self.place_own(now_frame);
                     Ok(RequestAccepted::ChangeCancelled { cancelled: p.to })
                 }
@@ -777,6 +789,9 @@ impl JoinDirector {
                 let seam = pass_end_join(&spec, pass.entered);
                 if join.leave_frame < seam.enter_frame {
                     return Err(RequestRefusal::NoJoin);
+                }
+                if self.seam_end(pass) < now_frame {
+                    return Err(RequestRefusal::TooLate);
                 }
                 let exit =
                     self.seam_end(pass) + seam.clip_frames() + join.leave_frame - seam.enter_frame;
@@ -879,6 +894,9 @@ impl JoinDirector {
         if now_frame >= self.pass_end(pass) {
             return Err(StayRefusal::TooLate);
         }
+        if !self.goes_on(pass, now_frame) {
+            return Err(StayRefusal::TooLate);
+        }
         self.place_own(now_frame);
         Ok(p.to)
     }
@@ -889,8 +907,9 @@ impl JoinDirector {
     /// - Where the place has an authored Stay that applies to this pass, the region plays again once: at its end
     ///   the place goes back to its start. Where it has none, or the press comes after the region has ended in
     ///   this pass, the place plays to its seam and starts again.
-    /// - Refused while a clip plays, from the frame the pass ends at, and when there is nothing to do (a Stay
-    ///   already held, or none left, with nothing of the listener's pending).
+    /// - Refused while a clip plays, from the frame the pass ends at, after the seam where only the seam could be
+    ///   held, and when there is nothing to do (a Stay already held, or none left, with nothing of the listener's
+    ///   pending).
     pub fn stay(&mut self, now_frame: Frame) -> Result<StayAccepted, StayRefusal> {
         let Some(pass) = self.pass() else {
             return Err(StayRefusal::InTransition);
@@ -922,6 +941,9 @@ impl JoinDirector {
             };
             self.hold(which);
         } else if asked.is_some() {
+            if !self.goes_on(pass, now_frame) {
+                return Err(StayRefusal::TooLate);
+            }
             self.place_own(now_frame);
         }
         Ok(StayAccepted {
@@ -937,8 +959,13 @@ impl JoinDirector {
         let Some(pass) = self.pass() else {
             return Err(StayRefusal::InTransition);
         };
+        let seam = if self.seam_end(pass) < now_frame {
+            Err(StayRefusal::TooLate)
+        } else {
+            Ok(Held::Seam)
+        };
         if !self.stay_applies(pass) {
-            return Ok(Held::Seam);
+            return seam;
         }
         let region_end = self.spec(pass.place).stay.map_or(0, |stay| {
             pass.anchor + stay.leave_frame.saturating_sub(pass.entered)
@@ -946,7 +973,7 @@ impl JoinDirector {
         if now_frame < region_end {
             Ok(Held::Region)
         } else if LATE_STAY_TAKES_THE_SEAM {
-            Ok(Held::Seam)
+            seam
         } else {
             Err(StayRefusal::TooLate)
         }
@@ -959,6 +986,12 @@ impl JoinDirector {
             return Err(StayRefusal::NotHeld);
         };
         if now_frame >= boundary {
+            return Err(StayRefusal::Committed);
+        }
+        if self
+            .pass()
+            .is_some_and(|pass| !self.goes_on(pass, now_frame))
+        {
             return Err(StayRefusal::Committed);
         }
         self.held = None;

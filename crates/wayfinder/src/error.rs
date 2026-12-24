@@ -25,6 +25,8 @@ pub enum WayfinderError {
     },
     /// An autonomous edge has zero total weight across outgoing edges.
     ZeroAutonomousWeight(crate::ThemeId),
+    /// The director could not take a request now. Nothing was queued: ask again later.
+    NotTaken(crate::RequestRefusal),
     /// A place of a [`crate::PlaceGraph`] could never play right.
     InvalidPlace {
         /// The place.
@@ -68,6 +70,7 @@ impl fmt::Display for WayfinderError {
                     id.0
                 )
             }
+            WayfinderError::NotTaken(why) => write!(f, "the request was not taken: {why}"),
             WayfinderError::InvalidPlace { id, reason } => write!(f, "place {}: {reason}", id.0),
             WayfinderError::InvalidJoin { from, to, reason } => {
                 write!(f, "join {} to {}: {reason}", from.0, to.0)
