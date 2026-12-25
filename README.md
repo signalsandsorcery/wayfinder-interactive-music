@@ -8,7 +8,7 @@
 
 Wayfinder is part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. It decides how the [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) player moves between the parts of a song, and it works on its own in a game or any application that needs adaptive music.
 
-**Status: Early Rust library prototype.** The workspace contains `TransitionGraph` and `Director`. Player and device integration are handled by [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) and [Aethergate](https://github.com/signalsandsorcery/aethergate-audio-platform).
+**Status: [Ready to try](https://signalsandsorcery.com/components/#what-the-status-means).** It works, it is tested, and an [example app](https://signalsandsorcery.com/examples/adaptive-soundtrack/tutorial/) plays a game soundtrack with it. The workspace contains `TransitionGraph` and `Director`. Player and device integration are handled by [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) and [Aethergate](https://github.com/signalsandsorcery/aethergate-audio-platform).
 
 Releases are on crates.io as [`wayfinder-music`](https://crates.io/crates/wayfinder-music): `cargo add wayfinder-music`. The crate named `wayfinder` there is another project.
 
