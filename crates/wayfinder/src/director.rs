@@ -688,16 +688,53 @@ impl Director {
                             let kind = edge.map(|e| e.kind).unwrap_or(TransitionKind::Crossfade {
                                 crossfade_frames: 2_048,
                             });
-                            self.execute_transition(
+                            let pickup_frames = match kind {
+                                TransitionKind::Bridge(bid) => self
+                                    .graph
+                                    .bridge(bid)
+                                    .map(|b| b.tempo_map.frame_at(b.pre_entry_ticks))
+                                    .unwrap_or(0),
+                                TransitionKind::Crossfade { .. } => 0,
+                            };
+                            if pickup_frames == 0 {
+                                self.execute_transition(
+                                    theme,
+                                    PendingTransition {
+                                        to: target,
+                                        exit_frame: pass_end_frame,
+                                        kind,
+                                        announced: false,
+                                    },
+                                    out,
+                                );
+                                continue;
+                            }
+                            // A bridge with pre-entry pickup cannot fire at `pass_end_frame` without
+                            // emitting `StartSegment` in the past; schedule it for the next pass boundary.
+                            let spec = self.graph.theme(theme).expect("validated theme");
+                            let next_pass_end =
+                                pass_end_frame + spec.tempo_map.frame_at(spec.length_ticks);
+                            out.push(DirectorAction::StopSegment {
+                                segment: SegmentRef::Theme(theme),
+                                at_frame: pass_end_frame,
+                                tail_frames,
+                            });
+                            out.push(DirectorAction::StartSegment {
+                                segment: SegmentRef::Theme(theme),
+                                at_frame: pass_end_frame,
+                                source_offset_frames: 0,
+                            });
+                            self.state = ActiveState::PlayingTheme {
                                 theme,
-                                PendingTransition {
+                                pass_start_frame: pass_end_frame,
+                                loop_count: next_loop_count,
+                                pending: Some(PendingTransition {
                                     to: target,
-                                    exit_frame: pass_end_frame,
+                                    exit_frame: next_pass_end,
                                     kind,
                                     announced: false,
-                                },
-                                out,
-                            );
+                                }),
+                            };
                             continue;
                         }
 
