@@ -66,6 +66,7 @@ impl Player {
                         segment,
                         at_frame,
                         source_offset_frames,
+                        ..
                     } => (at_frame, Some((segment, source_offset_frames))),
                     DirectorAction::StopSegment { at_frame, .. } => (at_frame, None),
                     other => panic!("a join director gives no {other:?}"),

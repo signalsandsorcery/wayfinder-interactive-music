@@ -623,6 +623,7 @@ impl JoinDirector {
             segment: SegmentRef::Theme(place),
             at_frame: at,
             source_offset_frames: entered,
+            fade_in_frames: 0,
         });
         self.enter_pass(place, at, entered, loop_count, carry);
     }
@@ -681,6 +682,7 @@ impl JoinDirector {
                     segment: SegmentRef::Bridge(clip),
                     at_frame: at,
                     source_offset_frames: 0,
+                    fade_in_frames: 0,
                 });
                 self.state = State::Clip {
                     from: source,

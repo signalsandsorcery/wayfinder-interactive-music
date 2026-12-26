@@ -17,6 +17,8 @@ pub enum DirectorAction {
         at_frame: Frame,
         /// Offset within the segment's audio/MIDI source in frames.
         source_offset_frames: Frame,
+        /// Frames over which to fade the incoming segment in (0 for hard/seam entry; `crossfade_frames` for Crossfade transitions).
+        fade_in_frames: Frame,
     },
     /// Stop a segment cleanly at `at_frame`, letting any decay tail ring for `tail_frames`.
     StopSegment {
@@ -611,6 +613,7 @@ impl Director {
                     segment: SegmentRef::Theme(theme),
                     at_frame: 0,
                     source_offset_frames: 0,
+                    fade_in_frames: 0,
                 });
             }
         }
@@ -646,6 +649,7 @@ impl Director {
                                 segment: SegmentRef::Bridge(bid),
                                 at_frame: first_frame,
                                 source_offset_frames: 0,
+                                fade_in_frames: 0,
                             });
                             self.state = ActiveState::PlayingTheme {
                                 theme,
@@ -723,6 +727,7 @@ impl Director {
                                 segment: SegmentRef::Theme(theme),
                                 at_frame: pass_end_frame,
                                 source_offset_frames: 0,
+                                fade_in_frames: 0,
                             });
                             self.state = ActiveState::PlayingTheme {
                                 theme,
@@ -748,6 +753,7 @@ impl Director {
                             segment: SegmentRef::Theme(theme),
                             at_frame: pass_end_frame,
                             source_offset_frames: 0,
+                            fade_in_frames: 0,
                         });
                         self.state = ActiveState::PlayingTheme {
                             theme,
@@ -776,6 +782,7 @@ impl Director {
                             segment: SegmentRef::Theme(to),
                             at_frame: dest_start_frame,
                             source_offset_frames: 0,
+                            fade_in_frames: 0,
                         });
                         self.state = ActiveState::PlayingTheme {
                             theme: to,
@@ -813,6 +820,7 @@ impl Director {
                     segment: SegmentRef::Theme(p.to),
                     at_frame: p.exit_frame,
                     source_offset_frames: 0,
+                    fade_in_frames: crossfade_frames,
                 });
                 self.state = ActiveState::PlayingTheme {
                     theme: p.to,
@@ -838,6 +846,7 @@ impl Director {
                         segment: SegmentRef::Bridge(bid),
                         at_frame: bridge_start_frame,
                         source_offset_frames: 0,
+                        fade_in_frames: 0,
                     });
                 }
                 self.state = ActiveState::PlayingBridge {
@@ -1031,6 +1040,7 @@ mod tests {
             DirectorAction::StartSegment {
                 segment: SegmentRef::Theme(ThemeId(1)),
                 at_frame: 0,
+                fade_in_frames: 0,
                 ..
             }
         ));
@@ -1058,6 +1068,7 @@ mod tests {
             DirectorAction::StartSegment {
                 segment: SegmentRef::Bridge(BridgeId(10)),
                 at_frame: 96_000,
+                fade_in_frames: 0,
                 ..
             }
         ));
@@ -1074,10 +1085,90 @@ mod tests {
             DirectorAction::StartSegment {
                 segment: SegmentRef::Theme(ThemeId(2)),
                 at_frame: 192_000,
+                fade_in_frames: 0,
                 ..
             }
         ));
         assert_eq!(dir.snapshot().current_theme, ThemeId(2));
+    }
+
+    #[test]
+    fn crossfade_transition_emits_matching_fade_in_frames() {
+        let map = Arc::new(
+            TempoMap::new(
+                48_000,
+                &[TempoChange::new(0, 120_000)],
+                &[MeterChange::new(0, 4, 4)],
+            )
+            .unwrap(),
+        );
+        let four_bars = 16 * PPQ;
+        let theme_a = ThemeSpec {
+            id: ThemeId(1),
+            tempo_map: map.clone(),
+            length_ticks: four_bars,
+            exit_cues: vec![],
+            post_exit_tail_frames: 24_000,
+            default_sync: SyncRule::Grid(Grid::Bar),
+            autonomous: None,
+        };
+        let theme_b = ThemeSpec {
+            id: ThemeId(2),
+            tempo_map: map,
+            length_ticks: four_bars,
+            exit_cues: vec![],
+            post_exit_tail_frames: 24_000,
+            default_sync: SyncRule::Grid(Grid::Bar),
+            autonomous: None,
+        };
+        let edge_ab = TransitionEdge {
+            from: ThemeId(1),
+            to: ThemeId(2),
+            kind: TransitionKind::Crossfade {
+                crossfade_frames: 4_096,
+            },
+            sync: Some(SyncRule::Immediate),
+        };
+        let graph = TransitionGraph::new(
+            ThemeId(1),
+            vec![theme_a, theme_b],
+            vec![],
+            vec![edge_ab],
+            vec![],
+        )
+        .unwrap();
+        let mut dir = Director::new(graph, 7);
+        let mut actions = Vec::new();
+        dir.advance_to(1_000, &mut actions);
+        assert!(matches!(
+            actions[0],
+            DirectorAction::StartSegment {
+                segment: SegmentRef::Theme(ThemeId(1)),
+                at_frame: 0,
+                fade_in_frames: 0,
+                ..
+            }
+        ));
+        actions.clear();
+        dir.request_transition(ThemeId(2), 1_000).unwrap();
+        dir.advance_to(2_000, &mut actions);
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            DirectorAction::StopSegment {
+                segment: SegmentRef::Theme(ThemeId(1)),
+                at_frame: 1_000,
+                tail_frames,
+            } if *tail_frames >= 4_096
+        )));
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            DirectorAction::StartSegment {
+                segment: SegmentRef::Theme(ThemeId(2)),
+                at_frame: 1_000,
+                source_offset_frames: 0,
+                fade_in_frames: 4_096,
+            }
+        )));
     }
 
     #[test]

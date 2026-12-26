@@ -70,6 +70,7 @@ fn start(segment: SegmentRef, at_frame: u64, source_offset_frames: u64) -> Direc
         segment,
         at_frame,
         source_offset_frames,
+        fade_in_frames: 0,
     }
 }
 
