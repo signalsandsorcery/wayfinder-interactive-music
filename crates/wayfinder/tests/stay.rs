@@ -27,6 +27,16 @@ fn start(segment: SegmentRef, at_frame: u64) -> DirectorAction {
         segment,
         at_frame,
         source_offset_frames: 0,
+        fade_in_frames: 0,
+    }
+}
+
+fn start_fade(segment: SegmentRef, at_frame: u64, fade_in_frames: u64) -> DirectorAction {
+    DirectorAction::StartSegment {
+        segment,
+        at_frame,
+        source_offset_frames: 0,
+        fade_in_frames,
     }
 }
 
@@ -1008,7 +1018,7 @@ fn crossfade_stay_during_the_fade_holds_the_new_scene() {
         advance(&mut d, 96_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(2)), 96_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(1)), 96_000),
+            start_fade(SegmentRef::Theme(ThemeId(1)), 96_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1050,7 +1060,7 @@ fn song_moves_on_by_itself_without_a_stay() {
         vec![
             start(SegmentRef::Theme(ThemeId(1)), 0),
             stop(SegmentRef::Theme(ThemeId(1)), 384_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 384_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 384_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1099,7 +1109,7 @@ fn stay_holds_the_song_for_one_more_pass() {
         advance(&mut d, 800_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 768_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 768_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 768_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1144,7 +1154,7 @@ fn second_stay_in_the_same_pass_is_already_held() {
             stop(SegmentRef::Theme(ThemeId(1)), 384_000, 24_000),
             start(SegmentRef::Theme(ThemeId(1)), 384_000),
             stop(SegmentRef::Theme(ThemeId(1)), 768_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 768_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 768_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1198,7 +1208,7 @@ fn second_stay_after_the_held_pass_is_spent() {
         advance(&mut d, 800_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 768_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 768_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 768_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1280,7 +1290,7 @@ fn limit_two_second_stay_in_the_same_pass_is_already_held() {
         advance(&mut d, 1_200_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 1_152_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 1_152_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 1_152_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1351,7 +1361,7 @@ fn spent_stay_still_takes_back_a_pending_change() {
         advance(&mut d, 800_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 768_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 768_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 768_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1394,7 +1404,7 @@ fn a_new_request_releases_the_hold() {
         advance(&mut d, 100_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 96_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 96_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 96_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1535,7 +1545,7 @@ fn withdraw_gives_the_stay_back() {
         advance(&mut d, 400_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 384_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 384_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 384_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1741,7 +1751,7 @@ fn a_new_visit_has_its_own_stay() {
             stop(SegmentRef::Theme(ThemeId(1)), 384_000, 24_000),
             start(SegmentRef::Theme(ThemeId(1)), 384_000),
             stop(SegmentRef::Theme(ThemeId(1)), 768_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 768_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 768_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1773,7 +1783,7 @@ fn a_new_visit_has_its_own_stay() {
             stop(SegmentRef::Theme(ThemeId(2)), 1_152_000, 24_000),
             start(SegmentRef::Theme(ThemeId(2)), 1_152_000),
             stop(SegmentRef::Theme(ThemeId(2)), 1_536_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(1)), 1_536_000),
+            start_fade(SegmentRef::Theme(ThemeId(1)), 1_536_000, 24_000),
         ]
     );
     assert_eq!(
@@ -1969,7 +1979,7 @@ fn cancel_lets_the_song_move_on() {
         advance(&mut d, 400_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 384_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 384_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 384_000, 24_000),
         ]
     );
     assert_eq!(
@@ -2166,13 +2176,13 @@ fn wanders_without_a_stay() {
             stop(SegmentRef::Theme(ThemeId(1)), 768_000, 12_000),
             start(SegmentRef::Theme(ThemeId(1)), 768_000),
             stop(SegmentRef::Theme(ThemeId(1)), 1_152_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(3)), 1_152_000),
+            start_fade(SegmentRef::Theme(ThemeId(3)), 1_152_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(3)), 1_536_000, 12_000),
             start(SegmentRef::Theme(ThemeId(3)), 1_536_000),
             stop(SegmentRef::Theme(ThemeId(3)), 1_920_000, 12_000),
             start(SegmentRef::Theme(ThemeId(3)), 1_920_000),
             stop(SegmentRef::Theme(ThemeId(3)), 2_304_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(1)), 2_304_000),
+            start_fade(SegmentRef::Theme(ThemeId(1)), 2_304_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(1)), 2_688_000, 12_000),
             start(SegmentRef::Theme(ThemeId(1)), 2_688_000),
         ]
@@ -2218,13 +2228,13 @@ fn wanders_held_once_is_the_same_walk_one_pass_later() {
             stop(SegmentRef::Theme(ThemeId(1)), 1_152_000, 12_000),
             start(SegmentRef::Theme(ThemeId(1)), 1_152_000),
             stop(SegmentRef::Theme(ThemeId(1)), 1_536_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(3)), 1_536_000),
+            start_fade(SegmentRef::Theme(ThemeId(3)), 1_536_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(3)), 1_920_000, 12_000),
             start(SegmentRef::Theme(ThemeId(3)), 1_920_000),
             stop(SegmentRef::Theme(ThemeId(3)), 2_304_000, 12_000),
             start(SegmentRef::Theme(ThemeId(3)), 2_304_000),
             stop(SegmentRef::Theme(ThemeId(3)), 2_688_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(1)), 2_688_000),
+            start_fade(SegmentRef::Theme(ThemeId(1)), 2_688_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(1)), 3_072_000, 12_000),
             start(SegmentRef::Theme(ThemeId(1)), 3_072_000),
         ]
@@ -2272,13 +2282,13 @@ fn wanders_held_in_its_second_pass_is_the_same_walk_one_pass_later() {
             stop(SegmentRef::Theme(ThemeId(1)), 1_152_000, 12_000),
             start(SegmentRef::Theme(ThemeId(1)), 1_152_000),
             stop(SegmentRef::Theme(ThemeId(1)), 1_536_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(3)), 1_536_000),
+            start_fade(SegmentRef::Theme(ThemeId(3)), 1_536_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(3)), 1_920_000, 12_000),
             start(SegmentRef::Theme(ThemeId(3)), 1_920_000),
             stop(SegmentRef::Theme(ThemeId(3)), 2_304_000, 12_000),
             start(SegmentRef::Theme(ThemeId(3)), 2_304_000),
             stop(SegmentRef::Theme(ThemeId(3)), 2_688_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(1)), 2_688_000),
+            start_fade(SegmentRef::Theme(ThemeId(1)), 2_688_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(1)), 3_072_000, 12_000),
             start(SegmentRef::Theme(ThemeId(1)), 3_072_000),
         ]
@@ -2534,7 +2544,7 @@ fn ask_for_the_scene_playing_takes_the_change_back() {
         advance(&mut d, 400_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 384_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(2)), 384_000),
+            start_fade(SegmentRef::Theme(ThemeId(2)), 384_000, 24_000),
         ]
     );
     assert_eq!(
@@ -2677,7 +2687,7 @@ fn ask_for_another_scene_replaces_the_pending_one() {
         advance(&mut d, 400_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 96_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(3)), 96_000),
+            start_fade(SegmentRef::Theme(ThemeId(3)), 96_000, 24_000),
         ]
     );
     assert_eq!(
@@ -2859,7 +2869,7 @@ fn ask_where_the_song_has_no_join() {
         advance(&mut d, 800_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(2)), 360_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(1)), 360_000),
+            start_fade(SegmentRef::Theme(ThemeId(1)), 360_000, 24_000),
             stop(SegmentRef::Theme(ThemeId(1)), 744_000, 24_000),
             start(SegmentRef::Theme(ThemeId(1)), 744_000),
         ]
@@ -2924,7 +2934,7 @@ fn ask_without_authored_joins_only_gets_the_short_crossfade() {
         advance(&mut d, 800_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(2)), 360_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(3)), 360_000),
+            start_fade(SegmentRef::Theme(ThemeId(3)), 360_000, 2_048),
             stop(SegmentRef::Theme(ThemeId(3)), 744_000, 24_000),
             start(SegmentRef::Theme(ThemeId(3)), 744_000),
         ]
@@ -3021,7 +3031,7 @@ fn a_refused_ask_leaves_the_hold() {
         advance(&mut d, 200_000),
         vec![
             stop(SegmentRef::Theme(ThemeId(1)), 96_000, 24_000),
-            start(SegmentRef::Theme(ThemeId(3)), 96_000),
+            start_fade(SegmentRef::Theme(ThemeId(3)), 96_000, 24_000),
         ]
     );
     assert_eq!(
@@ -3655,7 +3665,7 @@ fn in_blocks_there_and_back() {
         stop(SegmentRef::Bridge(BridgeId(10)), 168_000, 12_000),
         start(SegmentRef::Theme(ThemeId(2)), 168_000),
         stop(SegmentRef::Theme(ThemeId(2)), 360_000, 24_000),
-        start(SegmentRef::Theme(ThemeId(1)), 360_000),
+        start_fade(SegmentRef::Theme(ThemeId(1)), 360_000, 24_000),
         stop(SegmentRef::Theme(ThemeId(1)), 744_000, 24_000),
         start(SegmentRef::Theme(ThemeId(1)), 744_000),
     ];
