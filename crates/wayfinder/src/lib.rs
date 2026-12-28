@@ -15,9 +15,12 @@
 //!   requests and a finish work as above; the host renders to `next_change` and never gets more than four actions.
 //! - **Continuous macros (RTPCs):** Maps named macro parameters (`0.0..=1.0`) to target stem/bus gains or filters.
 //! - **Zero unsafe code** and **deterministic**: depends only on `orrery-time`.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
+
+extern crate alloc;
 
 mod director;
 mod error;
@@ -25,12 +28,12 @@ mod graph;
 mod places;
 
 pub use director::{
-    Director, DirectorAction, DirectorSnapshot, RequestAccepted, RequestRefusal, StayAccepted,
-    StayRefusal,
+    Director, DirectorAction, DirectorSnapshot, DirectorState, RequestAccepted, RequestRefusal,
+    StayAccepted, StayRefusal,
 };
 pub use error::WayfinderError;
 pub use graph::{
     AutonomousEdge, AutonomousPolicy, BridgeId, BridgeSpec, MacroId, MacroTarget, SegmentRef,
     SyncRule, ThemeId, ThemeSpec, TransitionEdge, TransitionGraph, TransitionKind,
 };
-pub use places::{FrameJoin, JoinDirector, PlaceGraph, PlaceSpec, Step};
+pub use places::{FrameJoin, JoinDirector, JoinDirectorState, PlaceGraph, PlaceSpec, Step};

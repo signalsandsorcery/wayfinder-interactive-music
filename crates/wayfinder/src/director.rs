@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use orrery_time::{Frame, Ticks};
 
 use crate::{
@@ -116,13 +118,13 @@ impl StayRefusal {
     }
 }
 
-impl std::fmt::Display for StayRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for StayRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.code())
     }
 }
 
-impl std::error::Error for StayRefusal {}
+impl core::error::Error for StayRefusal {}
 
 /// What an accepted [`Director::request`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,13 +174,13 @@ impl RequestRefusal {
     }
 }
 
-impl std::fmt::Display for RequestRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for RequestRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.code())
     }
 }
 
-impl std::error::Error for RequestRefusal {}
+impl core::error::Error for RequestRefusal {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActiveState {
@@ -206,12 +208,214 @@ struct PendingTransition {
     announced: bool,
 }
 
+/// Serializable save-game checkpoint of a [`Director`]'s exact playback and RNG state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectorState {
+    cursor_frame: Frame,
+    started: bool,
+    rng_state: u64,
+    stay_limit: u32,
+    stays_used: u32,
+    held_boundary: Option<Frame>,
+    held_passes: u32,
+    authored_edges_only: bool,
+    state: ActiveState,
+}
+
+impl DirectorState {
+    const MAGIC: [u8; 4] = *b"WFDS";
+    const VERSION: u8 = 1;
+
+    /// Output frame horizon at which this checkpoint was captured.
+    pub fn cursor_frame(&self) -> Frame {
+        self.cursor_frame
+    }
+
+    /// Encodes the checkpoint to a compact, deterministic little-endian byte vector.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(96);
+        out.extend_from_slice(&Self::MAGIC);
+        out.push(Self::VERSION);
+        out.push(u8::from(self.started));
+        out.push(u8::from(self.authored_edges_only));
+        out.extend_from_slice(&self.cursor_frame.to_le_bytes());
+        out.extend_from_slice(&self.rng_state.to_le_bytes());
+        out.extend_from_slice(&self.stay_limit.to_le_bytes());
+        out.extend_from_slice(&self.stays_used.to_le_bytes());
+        out.extend_from_slice(&self.held_passes.to_le_bytes());
+        match self.held_boundary {
+            None => out.push(0),
+            Some(f) => {
+                out.push(1);
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        match self.state {
+            ActiveState::PlayingTheme {
+                theme,
+                pass_start_frame,
+                loop_count,
+                pending,
+            } => {
+                out.push(0);
+                out.extend_from_slice(&theme.0.to_le_bytes());
+                out.extend_from_slice(&pass_start_frame.to_le_bytes());
+                out.extend_from_slice(&loop_count.to_le_bytes());
+                match pending {
+                    None => out.push(0),
+                    Some(p) => {
+                        out.push(1);
+                        out.extend_from_slice(&p.to.0.to_le_bytes());
+                        out.extend_from_slice(&p.exit_frame.to_le_bytes());
+                        out.push(u8::from(p.announced));
+                        match p.kind {
+                            TransitionKind::Bridge(bid) => {
+                                out.push(0);
+                                out.extend_from_slice(&bid.0.to_le_bytes());
+                            }
+                            TransitionKind::Crossfade { crossfade_frames } => {
+                                out.push(1);
+                                out.extend_from_slice(&crossfade_frames.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+            ActiveState::PlayingBridge {
+                from,
+                bridge,
+                to,
+                bridge_start_frame,
+                dest_start_frame,
+            } => {
+                out.push(1);
+                out.extend_from_slice(&from.0.to_le_bytes());
+                out.extend_from_slice(&bridge.0.to_le_bytes());
+                out.extend_from_slice(&to.0.to_le_bytes());
+                out.extend_from_slice(&bridge_start_frame.to_le_bytes());
+                out.extend_from_slice(&dest_start_frame.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Decodes a [`DirectorState`] previously produced by [`DirectorState::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, WayfinderError> {
+        let mut cur = 0usize;
+        let take = |cur: &mut usize, n: usize| -> Result<&[u8], WayfinderError> {
+            let end = cur
+                .checked_add(n)
+                .ok_or(WayfinderError::InvalidState("truncated state"))?;
+            if end > bytes.len() {
+                return Err(WayfinderError::InvalidState("truncated state"));
+            }
+            let slice = &bytes[*cur..end];
+            *cur = end;
+            Ok(slice)
+        };
+        let u8_at = |cur: &mut usize| -> Result<u8, WayfinderError> { Ok(take(cur, 1)?[0]) };
+        let bool_at = |cur: &mut usize| -> Result<bool, WayfinderError> {
+            match u8_at(cur)? {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => Err(WayfinderError::InvalidState("invalid boolean tag")),
+            }
+        };
+        let u32_at = |cur: &mut usize| -> Result<u32, WayfinderError> {
+            let b = take(cur, 4)?;
+            Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let u64_at = |cur: &mut usize| -> Result<u64, WayfinderError> {
+            let b = take(cur, 8)?;
+            Ok(u64::from_le_bytes([
+                b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+            ]))
+        };
+
+        if take(&mut cur, 4)? != Self::MAGIC {
+            return Err(WayfinderError::InvalidState("bad state magic"));
+        }
+        if u8_at(&mut cur)? != Self::VERSION {
+            return Err(WayfinderError::InvalidState("unsupported state version"));
+        }
+        let started = bool_at(&mut cur)?;
+        let authored_edges_only = bool_at(&mut cur)?;
+        let cursor_frame = u64_at(&mut cur)?;
+        let rng_state = u64_at(&mut cur)?;
+        let stay_limit = u32_at(&mut cur)?;
+        let stays_used = u32_at(&mut cur)?;
+        let held_passes = u32_at(&mut cur)?;
+        let held_boundary = if bool_at(&mut cur)? {
+            Some(u64_at(&mut cur)?)
+        } else {
+            None
+        };
+        let state = match u8_at(&mut cur)? {
+            0 => {
+                let theme = ThemeId(u32_at(&mut cur)?);
+                let pass_start_frame = u64_at(&mut cur)?;
+                let loop_count = u32_at(&mut cur)?;
+                let pending = if bool_at(&mut cur)? {
+                    let to = ThemeId(u32_at(&mut cur)?);
+                    let exit_frame = u64_at(&mut cur)?;
+                    let announced = bool_at(&mut cur)?;
+                    let kind = match u8_at(&mut cur)? {
+                        0 => TransitionKind::Bridge(BridgeId(u32_at(&mut cur)?)),
+                        1 => TransitionKind::Crossfade {
+                            crossfade_frames: u64_at(&mut cur)?,
+                        },
+                        _ => return Err(WayfinderError::InvalidState("invalid transition tag")),
+                    };
+                    Some(PendingTransition {
+                        to,
+                        exit_frame,
+                        kind,
+                        announced,
+                    })
+                } else {
+                    None
+                };
+                ActiveState::PlayingTheme {
+                    theme,
+                    pass_start_frame,
+                    loop_count,
+                    pending,
+                }
+            }
+            1 => ActiveState::PlayingBridge {
+                from: ThemeId(u32_at(&mut cur)?),
+                bridge: BridgeId(u32_at(&mut cur)?),
+                to: ThemeId(u32_at(&mut cur)?),
+                bridge_start_frame: u64_at(&mut cur)?,
+                dest_start_frame: u64_at(&mut cur)?,
+            },
+            _ => return Err(WayfinderError::InvalidState("invalid active state tag")),
+        };
+        if cur != bytes.len() {
+            return Err(WayfinderError::InvalidState("trailing bytes in state"));
+        }
+        Ok(Self {
+            cursor_frame,
+            started,
+            rng_state,
+            stay_limit,
+            stays_used,
+            held_boundary,
+            held_passes,
+            authored_edges_only,
+            state,
+        })
+    }
+}
+
 /// Deterministic interactive & autonomous music director.
 pub struct Director {
     graph: TransitionGraph,
     state: ActiveState,
     started: bool,
+    initial_seed: u64,
     rng_state: u64,
+    last_horizon_frame: Frame,
     pending_actions: Vec<DirectorAction>,
     /// Stays a visit to a theme may use.
     stay_limit: u32,
@@ -238,7 +442,9 @@ impl Director {
                 pending: None,
             },
             started: false,
+            initial_seed: seed,
             rng_state: seed ^ 0x9E37_79B9_7F4A_7C15,
+            last_horizon_frame: 0,
             pending_actions: Vec::new(),
             stay_limit: u32::MAX,
             stays_used: 0,
@@ -258,6 +464,190 @@ impl Director {
     /// Sets how many Stays one visit to a theme may use. The default is no limit.
     pub fn set_stay_limit(&mut self, passes: u32) {
         self.stay_limit = passes;
+    }
+
+    /// Latest output frame horizon reached by [`Director::advance_to`], [`Director::seek`], or [`Director::restore_state`].
+    pub fn cursor_frame(&self) -> Frame {
+        self.last_horizon_frame
+    }
+
+    /// Captures a serializable checkpoint of the director's exact playback, RNG, and pending-transition state.
+    pub fn snapshot_state(&self) -> DirectorState {
+        DirectorState {
+            cursor_frame: self.last_horizon_frame,
+            started: self.started,
+            rng_state: self.rng_state,
+            stay_limit: self.stay_limit,
+            stays_used: self.stays_used,
+            held_boundary: self.held_boundary,
+            held_passes: self.held_passes,
+            authored_edges_only: self.authored_edges_only,
+            state: self.state,
+        }
+    }
+
+    /// Restores a previously captured [`DirectorState`] after validating all segment references against the graph,
+    /// and emits the [`DirectorAction::StartSegment`] instruction(s) needed to resume playback at `state.cursor_frame()`.
+    pub fn restore_state(
+        &mut self,
+        state: &DirectorState,
+        out: &mut Vec<DirectorAction>,
+    ) -> Result<(), WayfinderError> {
+        match state.state {
+            ActiveState::PlayingTheme {
+                theme,
+                pass_start_frame,
+                pending,
+                ..
+            } => {
+                if self.graph.theme(theme).is_none() {
+                    return Err(WayfinderError::UnknownTheme(theme));
+                }
+                if state.started && pass_start_frame > state.cursor_frame {
+                    return Err(WayfinderError::InvalidState(
+                        "pass_start_frame exceeds cursor_frame",
+                    ));
+                }
+                if let Some(p) = pending {
+                    if self.graph.theme(p.to).is_none() {
+                        return Err(WayfinderError::UnknownTheme(p.to));
+                    }
+                    if let TransitionKind::Bridge(bid) = p.kind
+                        && self.graph.bridge(bid).is_none()
+                    {
+                        return Err(WayfinderError::UnknownBridge(bid));
+                    }
+                }
+            }
+            ActiveState::PlayingBridge {
+                from,
+                bridge,
+                to,
+                bridge_start_frame,
+                dest_start_frame,
+            } => {
+                if self.graph.theme(from).is_none() {
+                    return Err(WayfinderError::UnknownTheme(from));
+                }
+                if self.graph.bridge(bridge).is_none() {
+                    return Err(WayfinderError::UnknownBridge(bridge));
+                }
+                if self.graph.theme(to).is_none() {
+                    return Err(WayfinderError::UnknownTheme(to));
+                }
+                if dest_start_frame < bridge_start_frame
+                    || (state.started && bridge_start_frame > state.cursor_frame)
+                {
+                    return Err(WayfinderError::InvalidState(
+                        "bridge frame bounds inconsistent with cursor_frame",
+                    ));
+                }
+            }
+        }
+        self.state = state.state;
+        self.started = state.started;
+        self.rng_state = state.rng_state;
+        self.last_horizon_frame = state.cursor_frame;
+        self.pending_actions.clear();
+        self.stay_limit = state.stay_limit;
+        self.stays_used = state.stays_used;
+        self.held_boundary = state.held_boundary;
+        self.held_passes = state.held_passes;
+        self.authored_edges_only = state.authored_edges_only;
+        if self.started {
+            self.emit_active_segments_at(state.cursor_frame, out);
+        }
+        Ok(())
+    }
+
+    /// Deterministically seeks the director from frame 0 (using its initial seed) to `target_frame`,
+    /// emitting only the [`DirectorAction::StartSegment`] action(s) sounding at `target_frame` with exact
+    /// `source_offset_frames`.
+    pub fn seek(&mut self, target_frame: Frame, out: &mut Vec<DirectorAction>) {
+        let initial = self.graph.initial_theme();
+        self.state = ActiveState::PlayingTheme {
+            theme: initial,
+            pass_start_frame: 0,
+            loop_count: 0,
+            pending: None,
+        };
+        self.started = false;
+        self.rng_state = self.initial_seed ^ 0x9E37_79B9_7F4A_7C15;
+        self.last_horizon_frame = 0;
+        self.pending_actions.clear();
+        self.stays_used = 0;
+        self.held_boundary = None;
+        self.held_passes = 0;
+
+        let has_auto = self
+            .graph
+            .theme(initial)
+            .and_then(|t| t.autonomous.as_ref())
+            .is_some_and(|a| !a.next.is_empty());
+        if !has_auto {
+            let pass_len = self.pass_frames(initial).max(1);
+            let passes = target_frame / pass_len;
+            self.started = true;
+            self.last_horizon_frame = target_frame;
+            self.state = ActiveState::PlayingTheme {
+                theme: initial,
+                pass_start_frame: passes * pass_len,
+                loop_count: u32::try_from(passes).unwrap_or(u32::MAX),
+                pending: None,
+            };
+        } else {
+            let mut scratch = Vec::new();
+            self.advance_to(target_frame, &mut scratch);
+        }
+        self.emit_active_segments_at(target_frame, out);
+    }
+
+    fn emit_active_segments_at(&self, at_frame: Frame, out: &mut Vec<DirectorAction>) {
+        match self.state {
+            ActiveState::PlayingTheme {
+                theme,
+                pass_start_frame,
+                pending,
+                ..
+            } => {
+                let pass_len = self.pass_frames(theme).max(1);
+                let source_offset_frames = at_frame.saturating_sub(pass_start_frame) % pass_len;
+                out.push(DirectorAction::StartSegment {
+                    segment: SegmentRef::Theme(theme),
+                    at_frame,
+                    source_offset_frames,
+                    fade_in_frames: 0,
+                });
+                if let Some(p) = pending
+                    && p.announced
+                    && let TransitionKind::Bridge(bid) = p.kind
+                {
+                    let bspec = self.graph.bridge(bid).expect("validated bridge");
+                    let pickup = bspec.tempo_map.frame_at(bspec.pre_entry_ticks);
+                    let bridge_start = p.exit_frame.saturating_sub(pickup);
+                    if at_frame >= bridge_start {
+                        out.push(DirectorAction::StartSegment {
+                            segment: SegmentRef::Bridge(bid),
+                            at_frame,
+                            source_offset_frames: at_frame - bridge_start,
+                            fade_in_frames: 0,
+                        });
+                    }
+                }
+            }
+            ActiveState::PlayingBridge {
+                bridge,
+                bridge_start_frame,
+                ..
+            } => {
+                out.push(DirectorAction::StartSegment {
+                    segment: SegmentRef::Bridge(bridge),
+                    at_frame,
+                    source_offset_frames: at_frame.saturating_sub(bridge_start_frame),
+                    fade_in_frames: 0,
+                });
+            }
+        }
     }
 
     /// Returns a snapshot suitable for UI display or lock-screen metadata.
@@ -604,6 +994,7 @@ impl Director {
     /// never given an action for a frame before that block. The theme is left at the exit: until then it is
     /// the one playing.
     pub fn advance_to(&mut self, horizon_frame: Frame, out: &mut Vec<DirectorAction>) {
+        self.last_horizon_frame = self.last_horizon_frame.max(horizon_frame);
         out.append(&mut self.pending_actions);
 
         if !self.started {
@@ -958,7 +1349,8 @@ fn compute_exit_frame(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use alloc::sync::Arc;
+    use alloc::vec;
 
     use orrery_time::{Grid, MeterChange, PPQ, TempoChange, TempoMap};
 

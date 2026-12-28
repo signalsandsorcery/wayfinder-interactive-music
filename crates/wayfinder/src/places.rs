@@ -6,7 +6,8 @@
 //! made pending when a pass starts, so it is never late, and a join has no pickup: its clip starts at the exit.
 //! Stay, the answered request, cancel and withdraw follow [`crate::Director`]'s rules and codes.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use orrery_time::Frame;
 
@@ -294,6 +295,7 @@ enum State {
     Clip {
         from: Option<ThemeId>,
         clip: BridgeId,
+        clip_start: Frame,
         to: ThemeId,
         enter: Frame,
         dest_start: Frame,
@@ -323,6 +325,280 @@ const LATE_STAY_TAKES_THE_SEAM: bool = true;
 /// to, rather than refused as in version 2.
 const KEEP_REQUESTS_IN_A_CLIP: bool = true;
 
+/// Serializable save-game checkpoint of a [`JoinDirector`]'s exact playback state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinDirectorState {
+    cursor_frame: Frame,
+    stay_limit: u32,
+    stays_used: u32,
+    held: Option<Held>,
+    held_boundary: Option<Frame>,
+    end_frame: Option<Frame>,
+    state: State,
+}
+
+impl JoinDirectorState {
+    const MAGIC: [u8; 4] = *b"WFJS";
+    const VERSION: u8 = 1;
+
+    /// Output frame horizon at which this checkpoint was captured.
+    pub fn cursor_frame(&self) -> Frame {
+        self.cursor_frame
+    }
+
+    fn encode_pending(out: &mut Vec<u8>, p: Option<Pending>) {
+        match p {
+            None => out.push(0),
+            Some(p) => {
+                out.push(1);
+                out.extend_from_slice(&p.to.0.to_le_bytes());
+                out.extend_from_slice(&p.join.leave_frame.to_le_bytes());
+                match p.join.clip {
+                    None => out.push(0),
+                    Some((bid, frames)) => {
+                        out.push(1);
+                        out.extend_from_slice(&bid.0.to_le_bytes());
+                        out.extend_from_slice(&frames.to_le_bytes());
+                    }
+                }
+                out.extend_from_slice(&p.join.enter_frame.to_le_bytes());
+                out.push(u8::from(p.own));
+                out.push(u8::from(p.wait));
+                out.extend_from_slice(&p.exit_frame.to_le_bytes());
+            }
+        }
+    }
+
+    /// Encodes the checkpoint to a compact, deterministic little-endian byte vector.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(128);
+        out.extend_from_slice(&Self::MAGIC);
+        out.push(Self::VERSION);
+        out.extend_from_slice(&self.cursor_frame.to_le_bytes());
+        out.extend_from_slice(&self.stay_limit.to_le_bytes());
+        out.extend_from_slice(&self.stays_used.to_le_bytes());
+        out.push(match self.held {
+            None => 0,
+            Some(Held::Region) => 1,
+            Some(Held::Seam) => 2,
+        });
+        match self.held_boundary {
+            None => out.push(0),
+            Some(f) => {
+                out.push(1);
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        match self.end_frame {
+            None => out.push(0),
+            Some(f) => {
+                out.push(1);
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        match self.state {
+            State::NotStarted => out.push(0),
+            State::Place(pass) => {
+                out.push(1);
+                out.extend_from_slice(&pass.place.0.to_le_bytes());
+                out.extend_from_slice(&pass.anchor.to_le_bytes());
+                out.extend_from_slice(&pass.entered.to_le_bytes());
+                out.extend_from_slice(&pass.loop_count.to_le_bytes());
+                Self::encode_pending(&mut out, pass.pending);
+            }
+            State::Clip {
+                from,
+                clip,
+                clip_start,
+                to,
+                enter,
+                dest_start,
+                loop_count,
+                carry,
+                kept,
+            } => {
+                out.push(2);
+                match from {
+                    None => out.push(0),
+                    Some(id) => {
+                        out.push(1);
+                        out.extend_from_slice(&id.0.to_le_bytes());
+                    }
+                }
+                out.extend_from_slice(&clip.0.to_le_bytes());
+                out.extend_from_slice(&clip_start.to_le_bytes());
+                out.extend_from_slice(&to.0.to_le_bytes());
+                out.extend_from_slice(&enter.to_le_bytes());
+                out.extend_from_slice(&dest_start.to_le_bytes());
+                out.extend_from_slice(&loop_count.to_le_bytes());
+                Self::encode_pending(&mut out, carry);
+                match kept {
+                    None => out.push(0),
+                    Some(id) => {
+                        out.push(1);
+                        out.extend_from_slice(&id.0.to_le_bytes());
+                    }
+                }
+            }
+            State::Ended { last } => {
+                out.push(3);
+                out.extend_from_slice(&last.0.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Decodes a [`JoinDirectorState`] previously produced by [`JoinDirectorState::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, WayfinderError> {
+        let mut cur = 0usize;
+        let take = |cur: &mut usize, n: usize| -> Result<&[u8], WayfinderError> {
+            let end = cur
+                .checked_add(n)
+                .ok_or(WayfinderError::InvalidState("truncated join state"))?;
+            if end > bytes.len() {
+                return Err(WayfinderError::InvalidState("truncated join state"));
+            }
+            let slice = &bytes[*cur..end];
+            *cur = end;
+            Ok(slice)
+        };
+        let u8_at = |cur: &mut usize| -> Result<u8, WayfinderError> { Ok(take(cur, 1)?[0]) };
+        let bool_at = |cur: &mut usize| -> Result<bool, WayfinderError> {
+            match u8_at(cur)? {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => Err(WayfinderError::InvalidState("invalid boolean tag")),
+            }
+        };
+        let u32_at = |cur: &mut usize| -> Result<u32, WayfinderError> {
+            let b = take(cur, 4)?;
+            Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let u64_at = |cur: &mut usize| -> Result<u64, WayfinderError> {
+            let b = take(cur, 8)?;
+            Ok(u64::from_le_bytes([
+                b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+            ]))
+        };
+        let decode_pending = |cur: &mut usize| -> Result<Option<Pending>, WayfinderError> {
+            if !bool_at(cur)? {
+                return Ok(None);
+            }
+            let to = ThemeId(u32_at(cur)?);
+            let leave_frame = u64_at(cur)?;
+            let clip = if bool_at(cur)? {
+                let bid = BridgeId(u32_at(cur)?);
+                let frames = u64_at(cur)?;
+                if frames == 0 {
+                    return Err(WayfinderError::InvalidState("zero-length join clip"));
+                }
+                Some((bid, frames))
+            } else {
+                None
+            };
+            let enter_frame = u64_at(cur)?;
+            let own = bool_at(cur)?;
+            let wait = bool_at(cur)?;
+            let exit_frame = u64_at(cur)?;
+            Ok(Some(Pending {
+                to,
+                join: FrameJoin {
+                    leave_frame,
+                    clip,
+                    enter_frame,
+                },
+                own,
+                wait,
+                exit_frame,
+            }))
+        };
+
+        if take(&mut cur, 4)? != Self::MAGIC {
+            return Err(WayfinderError::InvalidState("bad join state magic"));
+        }
+        if u8_at(&mut cur)? != Self::VERSION {
+            return Err(WayfinderError::InvalidState(
+                "unsupported join state version",
+            ));
+        }
+        let cursor_frame = u64_at(&mut cur)?;
+        let stay_limit = u32_at(&mut cur)?;
+        let stays_used = u32_at(&mut cur)?;
+        let held = match u8_at(&mut cur)? {
+            0 => None,
+            1 => Some(Held::Region),
+            2 => Some(Held::Seam),
+            _ => return Err(WayfinderError::InvalidState("invalid held tag")),
+        };
+        let held_boundary = if bool_at(&mut cur)? {
+            Some(u64_at(&mut cur)?)
+        } else {
+            None
+        };
+        let end_frame = if bool_at(&mut cur)? {
+            Some(u64_at(&mut cur)?)
+        } else {
+            None
+        };
+        let state = match u8_at(&mut cur)? {
+            0 => State::NotStarted,
+            1 => State::Place(Pass {
+                place: ThemeId(u32_at(&mut cur)?),
+                anchor: u64_at(&mut cur)?,
+                entered: u64_at(&mut cur)?,
+                loop_count: u32_at(&mut cur)?,
+                pending: decode_pending(&mut cur)?,
+            }),
+            2 => {
+                let from = if bool_at(&mut cur)? {
+                    Some(ThemeId(u32_at(&mut cur)?))
+                } else {
+                    None
+                };
+                let clip = BridgeId(u32_at(&mut cur)?);
+                let clip_start = u64_at(&mut cur)?;
+                let to = ThemeId(u32_at(&mut cur)?);
+                let enter = u64_at(&mut cur)?;
+                let dest_start = u64_at(&mut cur)?;
+                let loop_count = u32_at(&mut cur)?;
+                let carry = decode_pending(&mut cur)?;
+                let kept = if bool_at(&mut cur)? {
+                    Some(ThemeId(u32_at(&mut cur)?))
+                } else {
+                    None
+                };
+                State::Clip {
+                    from,
+                    clip,
+                    clip_start,
+                    to,
+                    enter,
+                    dest_start,
+                    loop_count,
+                    carry,
+                    kept,
+                }
+            }
+            3 => State::Ended {
+                last: ThemeId(u32_at(&mut cur)?),
+            },
+            _ => return Err(WayfinderError::InvalidState("invalid join state tag")),
+        };
+        if cur != bytes.len() {
+            return Err(WayfinderError::InvalidState("trailing bytes in join state"));
+        }
+        Ok(Self {
+            cursor_frame,
+            stay_limit,
+            stays_used,
+            held,
+            held_boundary,
+            end_frame,
+            state,
+        })
+    }
+}
+
 /// A director for a [`PlaceGraph`]: frames in, [`DirectorAction`]s out.
 ///
 /// The host renders up to [`JoinDirector::next_change`] and then calls [`JoinDirector::advance_to`] with it: at
@@ -332,6 +608,7 @@ const KEEP_REQUESTS_IN_A_CLIP: bool = true;
 pub struct JoinDirector {
     graph: PlaceGraph,
     state: State,
+    last_horizon_frame: Frame,
     stay_limit: u32,
     stays_used: u32,
     held: Option<Held>,
@@ -345,11 +622,176 @@ impl JoinDirector {
         Self {
             graph,
             state: State::NotStarted,
+            last_horizon_frame: 0,
             stay_limit: u32::MAX,
             stays_used: 0,
             held: None,
             held_boundary: None,
             end_frame: None,
+        }
+    }
+
+    /// Latest output frame horizon reached by [`JoinDirector::advance_to`], [`JoinDirector::seek`], or [`JoinDirector::restore_state`].
+    pub fn cursor_frame(&self) -> Frame {
+        self.last_horizon_frame
+    }
+
+    /// Captures a serializable checkpoint of the director's exact place, join clip, and stay state.
+    pub fn snapshot_state(&self) -> JoinDirectorState {
+        JoinDirectorState {
+            cursor_frame: self.last_horizon_frame,
+            stay_limit: self.stay_limit,
+            stays_used: self.stays_used,
+            held: self.held,
+            held_boundary: self.held_boundary,
+            end_frame: self.end_frame,
+            state: self.state,
+        }
+    }
+
+    /// Restores a previously captured [`JoinDirectorState`] after validating all place references against the graph,
+    /// and emits the [`DirectorAction::StartSegment`] instruction needed to resume playback at `state.cursor_frame()`.
+    pub fn restore_state(
+        &mut self,
+        state: &JoinDirectorState,
+        out: &mut Vec<DirectorAction>,
+    ) -> Result<(), WayfinderError> {
+        let check_place_or_end = |id: ThemeId, allow_end: bool| -> Result<(), WayfinderError> {
+            if allow_end && id == ThemeId::END {
+                return Ok(());
+            }
+            if self.graph.places.contains_key(&id) {
+                Ok(())
+            } else {
+                Err(WayfinderError::UnknownTheme(id))
+            }
+        };
+        match state.state {
+            State::NotStarted => {}
+            State::Place(pass) => {
+                check_place_or_end(pass.place, false)?;
+                if pass.anchor > state.cursor_frame {
+                    return Err(WayfinderError::InvalidState(
+                        "pass anchor exceeds cursor_frame",
+                    ));
+                }
+                if let Some(p) = pass.pending {
+                    check_place_or_end(p.to, true)?;
+                }
+            }
+            State::Clip {
+                from,
+                clip_start,
+                to,
+                dest_start,
+                carry,
+                kept,
+                ..
+            } => {
+                if let Some(f) = from {
+                    check_place_or_end(f, false)?;
+                }
+                check_place_or_end(to, true)?;
+                if dest_start < clip_start || clip_start > state.cursor_frame {
+                    return Err(WayfinderError::InvalidState(
+                        "clip bounds inconsistent with cursor_frame",
+                    ));
+                }
+                if let Some(p) = carry {
+                    check_place_or_end(p.to, true)?;
+                }
+                if let Some(k) = kept {
+                    check_place_or_end(k, true)?;
+                }
+            }
+            State::Ended { last } => {
+                check_place_or_end(last, false)?;
+            }
+        }
+        self.state = state.state;
+        self.last_horizon_frame = state.cursor_frame;
+        self.stay_limit = state.stay_limit;
+        self.stays_used = state.stays_used;
+        self.held = state.held;
+        self.held_boundary = state.held_boundary;
+        self.end_frame = state.end_frame;
+        self.emit_active_segment_at(state.cursor_frame, out);
+        Ok(())
+    }
+
+    /// Deterministically seeks the director from the start of the arrangement to `target_frame`,
+    /// emitting only the [`DirectorAction::StartSegment`] instruction sounding at `target_frame`
+    /// with exact `source_offset_frames` (or none if the arrangement has ended).
+    pub fn seek(&mut self, target_frame: Frame, out: &mut Vec<DirectorAction>) {
+        self.state = State::NotStarted;
+        self.last_horizon_frame = 0;
+        self.stays_used = 0;
+        self.held = None;
+        self.held_boundary = None;
+        self.end_frame = None;
+
+        let mut scratch = Vec::new();
+        while let Some(next) = self.next_change() {
+            if next > target_frame {
+                break;
+            }
+            // Fast-skip infinite pure loops (Step::Loop with no seam clip) in O(1).
+            if let State::Place(pass) = self.state
+                && self.held.is_none()
+                && pass.pending.is_none()
+            {
+                let spec = *self.spec(pass.place);
+                if spec.next == Step::Loop
+                    && spec.seam.clip.is_none()
+                    && pass.entered == spec.seam.enter_frame
+                {
+                    let cycle = spec.seam.leave_frame.saturating_sub(spec.seam.enter_frame);
+                    if cycle > 0 && target_frame >= pass.anchor + cycle {
+                        let skips = (target_frame - pass.anchor) / cycle;
+                        self.state = State::Place(Pass {
+                            place: pass.place,
+                            anchor: pass.anchor + skips * cycle,
+                            entered: pass.entered,
+                            loop_count: pass
+                                .loop_count
+                                .saturating_add(u32::try_from(skips).unwrap_or(u32::MAX)),
+                            pending: None,
+                        });
+                        break;
+                    }
+                }
+            }
+            self.advance_to(next, &mut scratch);
+            scratch.clear();
+        }
+        self.last_horizon_frame = target_frame;
+        self.emit_active_segment_at(target_frame, out);
+    }
+
+    fn emit_active_segment_at(&self, at_frame: Frame, out: &mut Vec<DirectorAction>) {
+        match self.state {
+            State::NotStarted | State::Ended { .. } => {}
+            State::Place(pass) => {
+                let spec_frames = self.spec(pass.place).frames;
+                let source_offset_frames =
+                    (pass.entered + at_frame.saturating_sub(pass.anchor)).min(spec_frames);
+                out.push(DirectorAction::StartSegment {
+                    segment: SegmentRef::Theme(pass.place),
+                    at_frame,
+                    source_offset_frames,
+                    fade_in_frames: 0,
+                });
+            }
+            State::Clip {
+                clip, clip_start, ..
+            } => {
+                out.push(DirectorAction::StartSegment {
+                    segment: SegmentRef::Bridge(clip),
+                    at_frame,
+                    source_offset_frames: at_frame.saturating_sub(clip_start),
+                    fade_in_frames: 0,
+                });
+            }
         }
     }
 
@@ -520,6 +962,7 @@ impl JoinDirector {
     /// with `source_offset_frames` at its entry frame. A literal join is the stop and the start at one frame.
     /// No segment leaves a tail.
     pub fn advance_to(&mut self, horizon_frame: Frame, out: &mut Vec<DirectorAction>) {
+        self.last_horizon_frame = self.last_horizon_frame.max(horizon_frame);
         if self.state == State::NotStarted {
             let entrance = self.graph.entrance.unwrap_or(FrameJoin::cut(0, 0));
             self.take(None, self.graph.initial, entrance, 0, 0, None, out);
@@ -530,6 +973,7 @@ impl JoinDirector {
                 State::Clip {
                     from,
                     clip,
+                    clip_start: _,
                     to,
                     enter,
                     dest_start,
@@ -687,6 +1131,7 @@ impl JoinDirector {
                 self.state = State::Clip {
                     from: source,
                     clip,
+                    clip_start: at,
                     to,
                     enter: join.enter_frame,
                     dest_start: at + frames,

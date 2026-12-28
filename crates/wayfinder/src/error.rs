@@ -1,4 +1,4 @@
-use std::fmt;
+use core::fmt;
 
 /// Errors returned while building or validating a [`crate::TransitionGraph`] or driving a [`crate::Director`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,8 @@ pub enum WayfinderError {
         /// Why, in words.
         reason: &'static str,
     },
+    /// A serialized director checkpoint could not be decoded or does not match the graph.
+    InvalidState(&'static str),
 }
 
 impl fmt::Display for WayfinderError {
@@ -75,8 +77,9 @@ impl fmt::Display for WayfinderError {
             WayfinderError::InvalidJoin { from, to, reason } => {
                 write!(f, "join {} to {}: {reason}", from.0, to.0)
             }
+            WayfinderError::InvalidState(reason) => write!(f, "invalid director state: {reason}"),
         }
     }
 }
 
-impl std::error::Error for WayfinderError {}
+impl core::error::Error for WayfinderError {}

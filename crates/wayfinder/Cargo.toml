@@ -15,5 +15,9 @@ keywords = ["audio", "interactive-music", "transitions", "game-audio"]
 name = "wayfinder"
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
 orrery-time = "0.4.0"
