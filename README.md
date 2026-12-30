@@ -1,7 +1,7 @@
 # Wayfinder
 
 <p align="center">
-  <img src="docs/images/wayfinder.png" alt="A celestial compass connects branching musical paths" width="540">
+  <img src="docs/images/wayfinder.png" alt="A celestial compass connects branching musical paths" width="100%">
 </p>
 
 **The interactive music director: nonlinear theme graphs, $N \times N$ transition matrices, pre-entry pickups, post-exit decay tails, and autonomous progression.**
