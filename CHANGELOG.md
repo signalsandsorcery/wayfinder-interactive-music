@@ -3,6 +3,13 @@
 Changes to `wayfinder-music`, the crate published from this repository. It is before 1.0: a minor release may change the public
 API.
 
+## Unreleased
+
+### Added
+
+- `JoinDirector::set_seam` gives a place another seam while the song plays, for a song that begins before all of its sound is
+  known.
+
 ## 0.2.0 (2026-12-24)
 
 ### Added

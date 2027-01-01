@@ -70,6 +70,15 @@ pub struct PlaceSpec {
     pub next: Step,
 }
 
+impl PlaceSpec {
+    /// Whether the place plays at least one frame from one `seam` to the next.
+    fn loops_through(&self, seam: FrameJoin) -> bool {
+        seam.enter_frame <= seam.leave_frame
+            && seam.leave_frame <= self.frames
+            && seam.leave_frame - seam.enter_frame + seam.clip_frames() >= 1
+    }
+}
+
 /// The places of a song and the joins between them, checked once, when the song opens.
 #[derive(Clone, Debug)]
 pub struct PlaceGraph {
@@ -167,10 +176,7 @@ impl PlaceGraph {
         for p in self.places.values() {
             let bad = |reason| Err(WayfinderError::InvalidPlace { id: p.id, reason });
             let seam = p.seam;
-            if seam.enter_frame > seam.leave_frame
-                || seam.leave_frame > p.frames
-                || seam.leave_frame - seam.enter_frame + seam.clip_frames() < 1
-            {
+            if !p.loops_through(seam) {
                 return bad("its seam plays no frame");
             }
             if let Some(stay) = p.stay
@@ -798,6 +804,53 @@ impl JoinDirector {
     /// Stays a visit to a place may use. A visit ends when the place is left for another.
     pub fn set_stay_limit(&mut self, passes: u32) {
         self.stay_limit = passes;
+    }
+
+    /// Gives a place another seam: for a song that begins before all of its sound is known, and with it how a scene
+    /// meets itself. Until then the place has the seam that leaves earliest, so that none is passed.
+    ///
+    /// From here on the director plays as if the graph had been built with `seam`: a held Stay and a request that waits
+    /// for the seam move with it. It does not allocate.
+    ///
+    /// Refused, with nothing changed: a place that is not there, a seam that plays no frame or has a clip of no frames,
+    /// while the place's seam plays, where this pass has already gone past `seam`, and where a request that waits could
+    /// not be taken behind it.
+    pub fn set_seam(&mut self, place: ThemeId, seam: FrameJoin) -> Result<(), WayfinderError> {
+        let bad = |reason| Err(WayfinderError::InvalidPlace { id: place, reason });
+        let Some(spec) = self.graph.places.get(&place) else {
+            return Err(WayfinderError::UnknownTheme(place));
+        };
+        if !spec.loops_through(seam) || (seam.clip.is_some() && seam.clip_frames() < 1) {
+            return bad("its seam plays no frame");
+        }
+        if matches!(self.state, State::Clip { from: Some(from), to, .. } if from == place && to == place)
+        {
+            return bad("its seam plays now");
+        }
+        let spec = PlaceSpec { seam, ..*spec };
+        let pass = self.pass().filter(|pass| pass.place == place);
+        if let Some(mut pass) = pass {
+            let join = pass_end_join(&spec, pass.entered);
+            let end = pass.anchor + join.leave_frame.saturating_sub(pass.entered);
+            let waits = pass.pending.is_none_or(|p| p.wait);
+            if waits && self.held != Some(Held::Region) && end < self.last_horizon_frame {
+                return bad("this pass has gone past the seam");
+            }
+            if let Some(p) = pass.pending.as_mut()
+                && p.wait
+            {
+                if p.join.leave_frame < join.enter_frame {
+                    return bad("what waits for the seam could not be taken behind it");
+                }
+                p.exit_frame = end + join.clip_frames() + p.join.leave_frame - join.enter_frame;
+                self.set_pending(pass.pending);
+            }
+            if self.held == Some(Held::Seam) {
+                self.held_boundary = Some(end);
+            }
+        }
+        self.graph.places.entry(place).and_modify(|p| *p = spec);
+        Ok(())
     }
 
     /// The graph this director plays.
