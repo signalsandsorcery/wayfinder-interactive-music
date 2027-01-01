@@ -727,7 +727,8 @@ impl JoinDirector {
 
     /// Deterministically seeks the director from the start of the arrangement to `target_frame`,
     /// emitting only the [`DirectorAction::StartSegment`] instruction sounding at `target_frame`
-    /// with exact `source_offset_frames` (or none if the arrangement has ended).
+    /// with exact `source_offset_frames` (or none if the arrangement has ended). It does not allocate where `out` has room for
+    /// eight.
     pub fn seek(&mut self, target_frame: Frame, out: &mut Vec<DirectorAction>) {
         self.state = State::NotStarted;
         self.last_horizon_frame = 0;
@@ -736,7 +737,7 @@ impl JoinDirector {
         self.held_boundary = None;
         self.end_frame = None;
 
-        let mut scratch = Vec::new();
+        let given = out.len();
         while let Some(next) = self.next_change() {
             if next > target_frame {
                 break;
@@ -767,8 +768,8 @@ impl JoinDirector {
                     }
                 }
             }
-            self.advance_to(next, &mut scratch);
-            scratch.clear();
+            self.advance_to(next, out);
+            out.truncate(given); // only what sounds at the target is told
         }
         self.last_horizon_frame = target_frame;
         self.emit_active_segment_at(target_frame, out);
@@ -1008,6 +1009,14 @@ impl JoinDirector {
             State::Clip { dest_start, .. } => Some(dest_start),
             State::Place(pass) => Some(self.pass_end(pass)),
         }
+    }
+
+    /// The output frame at which the place that sounds meets itself at its seam, or `None` while a clip plays and where the
+    /// pass ends in another way: with a change, or an authored Stay.
+    pub fn next_seam(&self) -> Option<Frame> {
+        let pass = self.pass()?;
+        let other = self.held == Some(Held::Region) || pass.pending.is_some_and(|p| !p.wait);
+        (!other).then(|| self.seam_end(pass))
     }
 
     /// Advances up to `horizon_frame` and appends the actions due by then to `out`. A join's actions: the place

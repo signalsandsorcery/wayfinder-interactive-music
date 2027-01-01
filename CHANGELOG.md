@@ -8,7 +8,8 @@ API.
 ### Added
 
 - `JoinDirector::set_seam` gives a place another seam while the song plays, for a song that begins before all of its sound is
-  known.
+  known. `JoinDirector::next_seam` says when the place that sounds meets itself, if that is how its pass ends.
+- `JoinDirector::seek` does not allocate where the given list has room for eight actions.
 
 ## 0.2.0 (2026-12-24)
 

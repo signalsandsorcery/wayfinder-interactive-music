@@ -98,6 +98,7 @@ fn from_then_on_it_plays_as_if_it_had_always_been_so() {
             assert_eq!(late.snapshot(), always.snapshot(), "{seed}");
             assert_eq!(late.snapshot_state(), always.snapshot_state(), "{seed}");
             assert_eq!(late.next_change(), always.next_change(), "{seed}");
+            assert_eq!(late.next_seam(), always.next_seam(), "{seed}");
             now += dice.roll(700);
             assert_eq!(to(&mut late, now), to(&mut always, now), "{seed}");
             let which = dice.roll(6);
@@ -185,6 +186,36 @@ fn a_pass_that_does_not_end_at_its_seam_takes_any() {
     song.stay(501).unwrap();
     song.set_seam(A, FrameJoin::cut(450, 0)).unwrap();
     assert_eq!(song.next_change(), Some(600));
+}
+
+#[test]
+fn it_says_when_the_seam_comes_and_when_the_pass_ends_otherwise() {
+    let mut song = director(FADE, true, Step::Loop);
+    assert_eq!(song.next_seam(), None);
+    to(&mut song, 0);
+    assert_eq!(song.next_seam(), Some(900));
+    song.stay(1).unwrap(); // back to 300 at 600
+    assert_eq!(song.next_seam(), None);
+    to(&mut song, 600);
+    assert_eq!(song.next_seam(), Some(1200));
+    song.request(B, 701).unwrap(); // B's way out is behind: first the seam
+    assert_eq!(song.next_seam(), Some(1200));
+    to(&mut song, 1200);
+    assert_eq!(song.next_seam(), None); // the fade plays
+    to(&mut song, 1300);
+    assert_eq!(song.next_seam(), None); // and then B
+    assert_eq!(song.next_change(), Some(1600));
+}
+
+#[test]
+fn a_jump_keeps_what_was_in_the_list_and_tells_one_thing() {
+    let mut song = director(FADE, false, Step::Loop);
+    let mut actions = to(&mut song, 0);
+    let before = actions.clone();
+    song.seek(10_950, &mut actions);
+    assert_eq!(actions[..before.len()], before);
+    assert_eq!(actions.len(), before.len() + 1);
+    assert!(actions.capacity() <= 8, "{}", actions.capacity());
 }
 
 #[test]
