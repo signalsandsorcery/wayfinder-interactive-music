@@ -6,10 +6,12 @@ rust-version.workspace = true
 description = "Decides how interactive music moves between its parts: which transition plays, on which beat or bar it leaves, with pickups and tails, and what follows when nobody chooses"
 license.workspace = true
 repository.workspace = true
+homepage = "https://signalsandsorcery.com/components/"
+documentation = "https://docs.rs/wayfinder-music"
 publish.workspace = true
 readme = "../../README.md"
 categories = ["multimedia::audio"]
-keywords = ["audio", "interactive-music", "transitions", "game-audio"]
+keywords = ["signals-and-sorcery", "audio", "interactive-music", "transitions", "game-audio"]
 
 [lib]
 name = "wayfinder"
