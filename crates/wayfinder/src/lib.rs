@@ -37,5 +37,6 @@ pub use graph::{
     SyncRule, ThemeId, ThemeSpec, TransitionEdge, TransitionGraph, TransitionKind,
 };
 pub use places::{
-    FrameJoin, JoinDirector, JoinDirectorState, PendingChange, PlaceGraph, PlaceSpec, Step,
+    Alternates, FrameJoin, JoinDirector, JoinDirectorState, PendingChange, PlaceGraph, PlaceSpec,
+    Step,
 };

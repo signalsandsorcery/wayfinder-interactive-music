@@ -15,6 +15,10 @@ API.
 - `JoinDirector::set_seam` gives a place another seam while the song plays, for a song that begins before all of its sound is
   known. `JoinDirector::next_seam` says when the place that sounds meets itself, if that is how its pass ends.
 - `JoinDirector::pending` says which change is pending, at which frame it comes, and whether the listener asked for it.
+- **Several joins for one way.** `PlaceGraph::with_alternates` gives a pair of places further joins. Each time the way is taken
+  another one plays: any the first time, then any but the last. Pairs that are the same two scenes remember it together.
+  `JoinDirector::with_seed` decides the draw, and `JoinDirector::next_join` tells it beforehand. What is pending never changes because it is planned again. A saved state of such
+  a song has a new version; the states of all other songs are the same bytes, and older ones are still read.
 - `JoinDirector::seek` does not allocate where the given list has room for eight actions.
 
 ### Changed

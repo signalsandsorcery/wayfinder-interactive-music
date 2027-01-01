@@ -79,6 +79,21 @@ impl PlaceSpec {
     }
 }
 
+/// Further joins from one place to another, beside the one in [`PlaceGraph::new`]. Each time that way is taken, one of
+/// them all plays: any the first time, then any but the last one that played ([`PlaceGraph::with_alternates`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alternates {
+    /// The place that is left.
+    pub from: ThemeId,
+    /// The place that is entered.
+    pub to: ThemeId,
+    /// Which way this is. Pairs of places with the same number remember together what played last: the same two scenes,
+    /// wherever the arrangement has them. They have the same number of joins, in the same order.
+    pub way: u32,
+    /// The further joins. They may leave and enter at frames of their own.
+    pub joins: Vec<FrameJoin>,
+}
+
 /// The places of a song and the joins between them, checked once, when the song opens.
 #[derive(Clone, Debug)]
 pub struct PlaceGraph {
@@ -87,6 +102,10 @@ pub struct PlaceGraph {
     final_silence_frames: Frame,
     places: BTreeMap<ThemeId, PlaceSpec>,
     joins: BTreeMap<(ThemeId, ThemeId), FrameJoin>,
+    /// The further joins of a pair, and the place of its way in `ways`.
+    others: BTreeMap<(ThemeId, ThemeId), (usize, Vec<FrameJoin>)>,
+    /// The number of every way with further joins, and how many joins it has with the first. Sorted by number.
+    ways: Vec<(u32, u32)>,
 }
 
 impl PlaceGraph {
@@ -154,9 +173,60 @@ impl PlaceGraph {
             final_silence_frames,
             places: place_map,
             joins: join_map,
+            others: BTreeMap::new(),
+            ways: Vec::new(),
         };
         graph.check()?;
         Ok(graph)
+    }
+
+    /// Gives pairs of places that have a join further ones, in place of any given before. A graph without any plays and is
+    /// saved as before.
+    ///
+    /// Refused: a pair without a join, a pair given twice, a list with no join, a join that [`PlaceGraph::new`] would
+    /// refuse, and two pairs of one way with different numbers of joins.
+    pub fn with_alternates(mut self, alternates: Vec<Alternates>) -> Result<Self, WayfinderError> {
+        let mut counts = BTreeMap::new();
+        for Alternates { way, joins, .. } in &alternates {
+            let most = u32::try_from(joins.len()).unwrap_or(u32::MAX);
+            counts.entry(*way).or_insert(most.saturating_add(1));
+        }
+        self.ways = counts.into_iter().collect();
+        self.others.clear();
+        for alternate in alternates {
+            let Alternates {
+                from,
+                to,
+                way,
+                joins,
+            } = alternate;
+            let bad = |reason| Err(WayfinderError::InvalidJoin { from, to, reason });
+            if !self.joins.contains_key(&(from, to)) {
+                return bad("alternates for a pair without a join");
+            }
+            if joins.is_empty() {
+                return bad("a list of alternates without a join");
+            }
+            let (source, destination) = (self.places[&from].frames, self.places[&to].frames);
+            if (joins.iter()).any(|j| j.leave_frame > source || j.enter_frame > destination) {
+                return bad("the join is outside its scenes");
+            }
+            if joins
+                .iter()
+                .any(|j| j.clip.is_some() && j.clip_frames() < 1)
+            {
+                return bad("a clip of no frames");
+            }
+            let index = self.ways.partition_point(|&(number, _)| number < way);
+            if self.ways[index].1 as usize != joins.len() + 1 {
+                return bad("another number of joins than the same way has elsewhere");
+            }
+            if self.others.insert((from, to), (index, joins)).is_some() {
+                return bad("two lists of alternates for one pair");
+            }
+        }
+        self.check_sound()?;
+        Ok(self)
     }
 
     fn check(&self) -> Result<(), WayfinderError> {
@@ -206,15 +276,26 @@ impl PlaceGraph {
                 return bad_join(from, to, "a clip of no frames");
             }
         }
-        // A place the arrangement passes through without one frame of sound: no clip in, no frame, no clip out.
+        self.check_sound()
+    }
+
+    /// Refuses a place the arrangement passes through without one frame of sound: no clip in, no frame, no clip out.
+    fn check_sound(&self) -> Result<(), WayfinderError> {
         for p in self.places.values() {
             let Step::To(to) = p.next else { continue };
-            let into = self.joins[&(p.id, to)];
             let next = &self.places[&to];
-            if into.clip.is_none()
-                && let Some((_, out)) = own_join(self, next, into.enter_frame)
-                && out.clip.is_none()
-                && out.leave_frame == into.enter_frame
+            let silent = |into: &FrameJoin, number| {
+                let way = |from, to| self.every_join(from, to).nth(number).copied();
+                into.clip.is_none()
+                    && own_join(next, into.enter_frame, way).is_some_and(|(_, out)| {
+                        out.clip.is_none() && out.leave_frame == into.enter_frame
+                    })
+            };
+            let outs = match next.next {
+                Step::To(after) => self.every_join(to, after).count(),
+                _ => 1,
+            };
+            if (self.every_join(p.id, to)).any(|into| (0..outs).any(|number| silent(into, number)))
             {
                 return Err(WayfinderError::InvalidPlace {
                     id: to,
@@ -223,6 +304,12 @@ impl PlaceGraph {
             }
         }
         Ok(())
+    }
+
+    /// The join of a pair, then its alternates.
+    fn every_join(&self, from: ThemeId, to: ThemeId) -> impl Iterator<Item = &FrameJoin> {
+        let first = self.joins.get(&(from, to)).into_iter();
+        first.chain(self.alternates(from, to))
     }
 
     /// The place the song starts in.
@@ -235,23 +322,32 @@ impl PlaceGraph {
         self.places.get(&id)
     }
 
-    /// The join from one place to another, if the graph has one.
+    /// The join from one place to another, if the graph has one. Where it has several, this is the first.
     pub fn join(&self, from: ThemeId, to: ThemeId) -> Option<FrameJoin> {
         self.joins.get(&(from, to)).copied()
+    }
+
+    /// The further joins from one place to another. Mostly there are none.
+    pub fn alternates(&self, from: ThemeId, to: ThemeId) -> &[FrameJoin] {
+        self.others.get(&(from, to)).map_or(&[], |(_, joins)| joins)
     }
 }
 
 /// The arrangement's own move for a pass of `place` entered at its frame `entered`: the destination and the join,
 /// or `None` for a pass that ends at its seam. A leave point behind the entry is reached after one seam; one the
-/// seam can never reach becomes a cut at the scene's last frame.
-fn own_join(graph: &PlaceGraph, place: &PlaceSpec, entered: Frame) -> Option<(ThemeId, FrameJoin)> {
+/// seam can never reach becomes a cut at the scene's last frame. `way` gives the join that a way between two places takes.
+fn own_join(
+    place: &PlaceSpec,
+    entered: Frame,
+    way: impl Fn(ThemeId, ThemeId) -> Option<FrameJoin>,
+) -> Option<(ThemeId, FrameJoin)> {
     let (to, join) = match place.next {
         Step::Loop => return None,
         Step::End => (
             ThemeId::END,
             place.end.unwrap_or(FrameJoin::cut(place.frames, 0)),
         ),
-        Step::To(to) => (to, graph.joins[&(place.id, to)]),
+        Step::To(to) => (to, way(place.id, to)?),
     };
     if join.leave_frame >= entered {
         Some((to, join))
@@ -345,6 +441,73 @@ pub struct PendingChange {
     pub asked: bool,
 }
 
+/// Which join each way with several takes next. It is drawn when the one before has played, not when a move is planned: so a
+/// move that is planned again, asked for or taken back stays the same, and its frames are known beforehand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Draws {
+    seed: u64,
+    /// The generator's state (SplitMix64).
+    state: u64,
+    /// For each of the graph's ways its number and the place of its next join, the first one being 0.
+    next: Vec<(u32, u32)>,
+}
+
+impl Draws {
+    fn new(graph: &PlaceGraph, seed: u64) -> Self {
+        let mut draws = Self {
+            seed,
+            state: 0,
+            next: graph.ways.iter().map(|&(way, _)| (way, 0)).collect(),
+        };
+        draws.restart(graph);
+        draws
+    }
+
+    /// As at the start of the song. It does not allocate.
+    fn restart(&mut self, graph: &PlaceGraph) {
+        self.state = self.seed;
+        for (index, &(_, count)) in graph.ways.iter().enumerate() {
+            self.next[index].1 = self.below(count);
+        }
+    }
+
+    /// A number below `count`.
+    fn below(&mut self, count: u32) -> u32 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut x = self.state;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        (((x >> 32) * u64::from(count)) >> 32) as u32
+    }
+
+    /// The join that `from` is left through for `to`.
+    fn join(&self, graph: &PlaceGraph, from: ThemeId, to: ThemeId) -> Option<FrameJoin> {
+        let first = graph.join(from, to);
+        let Some((way, others)) = graph.others.get(&(from, to)) else {
+            return first;
+        };
+        match self.next[*way].1 {
+            0 => first,
+            number => others.get(number as usize - 1).copied(),
+        }
+    }
+
+    /// `join` plays now: the next time the way takes any of its other joins.
+    fn played(&mut self, graph: &PlaceGraph, from: ThemeId, to: ThemeId, join: FrameJoin) {
+        let Some(&(way, _)) = graph.others.get(&(from, to)) else {
+            return;
+        };
+        if self.join(graph, from, to) != Some(join) {
+            // The scene's end, or from a saved state that did not know of alternates: what is next is another one already.
+            return;
+        }
+        let number = self.next[way].1;
+        let drawn = self.below(graph.ways[way].1 - 1);
+        self.next[way].1 = drawn + u32::from(drawn >= number);
+    }
+}
+
 /// Serializable save-game checkpoint of a [`JoinDirector`]'s exact playback state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinDirectorState {
@@ -355,11 +518,15 @@ pub struct JoinDirectorState {
     held_boundary: Option<Frame>,
     end_frame: Option<Frame>,
     state: State,
+    /// Of a song that has alternates.
+    draws: Option<Draws>,
 }
 
 impl JoinDirectorState {
     const MAGIC: [u8; 4] = *b"WFJS";
+    /// The layout of a song without alternates. Version 2 is the same with [`Draws`] behind it.
     const VERSION: u8 = 1;
+    const VERSION_WITH_DRAWS: u8 = 2;
 
     /// Output frame horizon at which this checkpoint was captured.
     pub fn cursor_frame(&self) -> Frame {
@@ -393,7 +560,10 @@ impl JoinDirectorState {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(128);
         out.extend_from_slice(&Self::MAGIC);
-        out.push(Self::VERSION);
+        out.push(match self.draws {
+            None => Self::VERSION,
+            Some(_) => Self::VERSION_WITH_DRAWS,
+        });
         out.extend_from_slice(&self.cursor_frame.to_le_bytes());
         out.extend_from_slice(&self.stay_limit.to_le_bytes());
         out.extend_from_slice(&self.stays_used.to_le_bytes());
@@ -463,6 +633,15 @@ impl JoinDirectorState {
             State::Ended { last } => {
                 out.push(3);
                 out.extend_from_slice(&last.0.to_le_bytes());
+            }
+        }
+        if let Some(draws) = &self.draws {
+            out.extend_from_slice(&draws.seed.to_le_bytes());
+            out.extend_from_slice(&draws.state.to_le_bytes());
+            out.extend_from_slice(&(draws.next.len() as u32).to_le_bytes());
+            for (way, next) in &draws.next {
+                out.extend_from_slice(&way.to_le_bytes());
+                out.extend_from_slice(&next.to_le_bytes());
             }
         }
         out
@@ -536,11 +715,15 @@ impl JoinDirectorState {
         if take(&mut cur, 4)? != Self::MAGIC {
             return Err(WayfinderError::InvalidState("bad join state magic"));
         }
-        if u8_at(&mut cur)? != Self::VERSION {
-            return Err(WayfinderError::InvalidState(
-                "unsupported join state version",
-            ));
-        }
+        let with_draws = match u8_at(&mut cur)? {
+            Self::VERSION => false,
+            Self::VERSION_WITH_DRAWS => true,
+            _ => {
+                return Err(WayfinderError::InvalidState(
+                    "unsupported join state version",
+                ));
+            }
+        };
         let cursor_frame = u64_at(&mut cur)?;
         let stay_limit = u32_at(&mut cur)?;
         let stays_used = u32_at(&mut cur)?;
@@ -604,6 +787,17 @@ impl JoinDirectorState {
             },
             _ => return Err(WayfinderError::InvalidState("invalid join state tag")),
         };
+        let draws = if with_draws {
+            let (seed, state) = (u64_at(&mut cur)?, u64_at(&mut cur)?);
+            // The list grows as it is read: a count that lies reserves nothing.
+            let mut next = Vec::new();
+            for _ in 0..u32_at(&mut cur)? {
+                next.push((u32_at(&mut cur)?, u32_at(&mut cur)?));
+            }
+            Some(Draws { seed, state, next })
+        } else {
+            None
+        };
         if cur != bytes.len() {
             return Err(WayfinderError::InvalidState("trailing bytes in join state"));
         }
@@ -615,6 +809,7 @@ impl JoinDirectorState {
             held_boundary,
             end_frame,
             state,
+            draws,
         })
     }
 }
@@ -634,12 +829,20 @@ pub struct JoinDirector {
     held: Option<Held>,
     held_boundary: Option<Frame>,
     end_frame: Option<Frame>,
+    draws: Draws,
 }
 
 impl JoinDirector {
-    /// A director at the start of the song: nothing has played.
+    /// A director at the start of the song: nothing has played. Where the graph has alternates it always draws the same:
+    /// [`JoinDirector::with_seed`] gives each playing of the song its own.
     pub fn new(graph: PlaceGraph) -> Self {
+        Self::with_seed(graph, 0)
+    }
+
+    /// As [`JoinDirector::new`]. `seed` decides which of a way's joins plays each time; the same seed gives the same.
+    pub fn with_seed(graph: PlaceGraph, seed: u64) -> Self {
         Self {
+            draws: Draws::new(&graph, seed),
             graph,
             state: State::NotStarted,
             last_horizon_frame: 0,
@@ -666,11 +869,14 @@ impl JoinDirector {
             held_boundary: self.held_boundary,
             end_frame: self.end_frame,
             state: self.state,
+            draws: (!self.graph.ways.is_empty()).then(|| self.draws.clone()),
         }
     }
 
     /// Restores a previously captured [`JoinDirectorState`] after validating all place references against the graph,
     /// and emits the [`DirectorAction::StartSegment`] instruction needed to resume playback at `state.cursor_frame()`.
+    ///
+    /// A state that was saved without the graph's alternates goes on with this director's own draws.
     pub fn restore_state(
         &mut self,
         state: &JoinDirectorState,
@@ -728,6 +934,18 @@ impl JoinDirector {
                 check_place_or_end(last, false)?;
             }
         }
+        if let Some(draws) = &state.draws {
+            let fits = |(&(way, next), &(known, count)): (&(u32, u32), &(u32, u32))| {
+                way == known && next < count
+            };
+            let ways = &self.graph.ways;
+            if draws.next.len() != ways.len() || !draws.next.iter().zip(ways).all(fits) {
+                return Err(WayfinderError::InvalidState(
+                    "the state is of a song with other alternates",
+                ));
+            }
+            self.draws.clone_from(draws);
+        }
         self.state = state.state;
         self.last_horizon_frame = state.cursor_frame;
         self.stay_limit = state.stay_limit;
@@ -745,6 +963,7 @@ impl JoinDirector {
     /// eight.
     pub fn seek(&mut self, target_frame: Frame, out: &mut Vec<DirectorAction>) {
         self.state = State::NotStarted;
+        self.draws.restart(&self.graph);
         self.last_horizon_frame = 0;
         self.stays_used = 0;
         self.held = None;
@@ -890,6 +1109,11 @@ impl JoinDirector {
         }
     }
 
+    fn own_join(&self, pass: Pass) -> Option<(ThemeId, FrameJoin)> {
+        let way = |from, to| self.draws.join(&self.graph, from, to);
+        own_join(self.spec(pass.place), pass.entered, way)
+    }
+
     fn seam_end(&self, pass: Pass) -> Frame {
         let join = pass_end_join(self.spec(pass.place), pass.entered);
         pass.anchor + join.leave_frame.saturating_sub(pass.entered)
@@ -898,7 +1122,7 @@ impl JoinDirector {
     /// Whether this pass still has an end of its own at or after `now`: the arrangement's move, or the seam. Without
     /// one, taking back what is pending would end the pass at a frame that has been heard already.
     fn goes_on(&self, pass: Pass, now: Frame) -> bool {
-        own_join(&self.graph, self.spec(pass.place), pass.entered).is_some_and(|(_, join)| {
+        self.own_join(pass).is_some_and(|(_, join)| {
             pass.anchor + join.leave_frame.saturating_sub(pass.entered) >= now
         }) || self.seam_end(pass) >= now
     }
@@ -920,17 +1144,16 @@ impl JoinDirector {
     /// Makes the arrangement's own move pending, if this pass can still take it at or after `now`.
     fn place_own(&mut self, now: Frame) {
         let Some(pass) = self.pass() else { return };
-        let pending =
-            own_join(&self.graph, self.spec(pass.place), pass.entered).and_then(|(to, join)| {
-                let exit_frame = pass.anchor + join.leave_frame.saturating_sub(pass.entered);
-                (exit_frame >= now).then_some(Pending {
-                    to,
-                    join,
-                    own: true,
-                    wait: false,
-                    exit_frame,
-                })
-            });
+        let pending = self.own_join(pass).and_then(|(to, join)| {
+            let exit_frame = pass.anchor + join.leave_frame.saturating_sub(pass.entered);
+            (exit_frame >= now).then_some(Pending {
+                to,
+                join,
+                own: true,
+                wait: false,
+                exit_frame,
+            })
+        });
         self.set_pending(pending);
     }
 
@@ -1040,6 +1263,12 @@ impl JoinDirector {
         }
     }
 
+    /// The join the way from one place to another takes the next time, if the graph has that way: for a host that gets its
+    /// sound ready. Without alternates it is [`PlaceGraph::join`]. It changes only when the way is taken.
+    pub fn next_join(&self, from: ThemeId, to: ThemeId) -> Option<FrameJoin> {
+        self.draws.join(&self.graph, from, to)
+    }
+
     /// The output frame of the next action, or `None` once the song has ended. A host that renders up to it and
     /// then advances to it gets at most four actions back.
     pub fn next_change(&self) -> Option<Frame> {
@@ -1133,6 +1362,7 @@ impl JoinDirector {
                         self.stays_used = 0;
                         self.held = None;
                         self.held_boundary = None;
+                        self.draws.played(&self.graph, pass.place, p.to, p.join);
                         self.take(Some(pass.place), p.to, p.join, end, 0, None, out);
                         continue;
                     }
@@ -1324,8 +1554,8 @@ impl JoinDirector {
         let join = if target == ThemeId::END {
             spec.end.unwrap_or(FrameJoin::cut(spec.frames, 0))
         } else {
-            match self.graph.joins.get(&(pass.place, target)) {
-                Some(&join) => join,
+            match self.draws.join(&self.graph, pass.place, target) {
+                Some(join) => join,
                 None => return Err(RequestRefusal::NoJoin),
             }
         };
