@@ -16,9 +16,12 @@ Read [README.md](README.md) first: it says what exists today and what is planned
 ## Before you push
 
 ```sh
-cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+cargo test --workspace --no-fail-fast
 ```
 
-This repository has no CI yet, so run them yourself before you push.
+These are the commands of [the CI workflow](.github/workflows/ci.yml). It also runs the tests with `--release` and checks the licences.
 
 There is no lockfile here, so do not add `--locked`.
