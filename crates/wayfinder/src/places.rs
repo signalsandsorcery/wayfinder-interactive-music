@@ -331,6 +331,20 @@ const LATE_STAY_TAKES_THE_SEAM: bool = true;
 /// to, rather than refused as in version 2.
 const KEEP_REQUESTS_IN_A_CLIP: bool = true;
 
+/// The change that is pending, and when it comes ([`JoinDirector::pending`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PendingChange {
+    /// Where it leads; [`ThemeId::END`] for the end of the song.
+    pub to: ThemeId,
+    /// The output frame at which the scene that plays is left. `None` while the change waits for a clip to end: it is
+    /// decided at the first frame of the scene the clip leads to.
+    pub exit_frame: Option<Frame>,
+    /// The listener asked for it; if not, it is the arrangement's own move. A request for what the arrangement does
+    /// next anyway changes nothing, so the move stays the arrangement's own.
+    pub asked: bool,
+}
+
 /// Serializable save-game checkpoint of a [`JoinDirector`]'s exact playback state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinDirectorState {
@@ -998,6 +1012,32 @@ impl JoinDirector {
             }
         }
         snapshot
+    }
+
+    /// The change that is pending, with the frame it comes at and whose it is. `None` when nothing is pending: the scene
+    /// meets itself, a Stay holds it, or the song has not started or has ended.
+    ///
+    /// A request that waits for the scene to meet itself once stays visible here while the clip of that seam plays.
+    /// [`JoinDirector::snapshot`] does not name it then.
+    pub fn pending(&self) -> Option<PendingChange> {
+        let known = |p: Pending| PendingChange {
+            to: p.to,
+            exit_frame: Some(p.exit_frame),
+            asked: !p.own,
+        };
+        match self.state {
+            State::Place(pass) => pass.pending.map(known),
+            // Asked for the scene the clip leads to: it takes back what was carried, and nothing is left to come.
+            State::Clip {
+                to, kept: Some(k), ..
+            } => (k != to).then_some(PendingChange {
+                to: k,
+                exit_frame: None,
+                asked: true,
+            }),
+            State::Clip { carry, .. } => carry.map(known),
+            State::NotStarted | State::Ended { .. } => None,
+        }
     }
 
     /// The output frame of the next action, or `None` once the song has ended. A host that renders up to it and

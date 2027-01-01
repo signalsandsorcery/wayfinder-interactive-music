@@ -36,4 +36,6 @@ pub use graph::{
     AutonomousEdge, AutonomousPolicy, BridgeId, BridgeSpec, MacroId, MacroTarget, SegmentRef,
     SyncRule, ThemeId, ThemeSpec, TransitionEdge, TransitionGraph, TransitionKind,
 };
-pub use places::{FrameJoin, JoinDirector, JoinDirectorState, PlaceGraph, PlaceSpec, Step};
+pub use places::{
+    FrameJoin, JoinDirector, JoinDirectorState, PendingChange, PlaceGraph, PlaceSpec, Step,
+};

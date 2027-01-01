@@ -14,6 +14,7 @@ API.
 - **`no_std`.** The crate needs only `core` and `alloc` without its default feature `std`.
 - `JoinDirector::set_seam` gives a place another seam while the song plays, for a song that begins before all of its sound is
   known. `JoinDirector::next_seam` says when the place that sounds meets itself, if that is how its pass ends.
+- `JoinDirector::pending` says which change is pending, at which frame it comes, and whether the listener asked for it.
 - `JoinDirector::seek` does not allocate where the given list has room for eight actions.
 
 ### Changed
