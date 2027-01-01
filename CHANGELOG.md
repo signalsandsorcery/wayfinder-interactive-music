@@ -7,9 +7,24 @@ API.
 
 ### Added
 
+- **Saving and going on.** `Director::snapshot_state` and `JoinDirector::snapshot_state` give the exact state, `to_bytes` and
+  `from_bytes` store it, and `restore_state` starts what has to sound. A state that does not fit the graph is refused.
+- `seek` on both directors goes to a frame, and starts only what sounds there. The same seed gives the same way.
+- `cursor_frame` on both directors: how far they have been advanced.
+- **`no_std`.** The crate needs only `core` and `alloc` without its default feature `std`.
 - `JoinDirector::set_seam` gives a place another seam while the song plays, for a song that begins before all of its sound is
   known. `JoinDirector::next_seam` says when the place that sounds meets itself, if that is how its pass ends.
 - `JoinDirector::seek` does not allocate where the given list has room for eight actions.
+
+### Changed
+
+- `DirectorAction::StartSegment` has a new field, `fade_in_frames`: how long the segment fades in where two cross. A `match`
+  that names every field of it needs `..`.
+
+### Fixed
+
+- `Director`: a bridge with a pickup, chosen without a request when a theme ended, asked for a start in the past. The theme
+  now plays once more, and the pickup begins before its next end.
 
 ## 0.2.0 (2026-12-24)
 
